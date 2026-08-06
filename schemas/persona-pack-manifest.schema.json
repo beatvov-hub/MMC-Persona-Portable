@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "packFormatVersion": {
+      "type": "string",
+      "const": "1.0.0"
+    },
+    "profileId": {
+      "type": "string",
+      "format": "uuid",
+      "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+    },
+    "profileName": {
+      "type": "string"
+    },
+    "profileVersion": {
+      "type": "string"
+    },
+    "schemaVersion": {
+      "type": "string"
+    },
+    "applicationVersion": {
+      "type": "string"
+    },
+    "createdAt": {
+      "type": "string"
+    },
+    "sourceService": {
+      "type": "string"
+    },
+    "defaultVisibility": {
+      "type": "string"
+    },
+    "includedFiles": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "excludedPrivateFields": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "checksums": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "adapterVersions": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string"
+      },
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  },
+  "required": [
+    "packFormatVersion",
+    "profileId",
+    "profileName",
+    "profileVersion",
+    "schemaVersion",
+    "applicationVersion",
+    "createdAt",
+    "sourceService",
+    "defaultVisibility",
+    "includedFiles",
+    "excludedPrivateFields",
+    "checksums",
+    "adapterVersions"
+  ],
+  "additionalProperties": {}
+}

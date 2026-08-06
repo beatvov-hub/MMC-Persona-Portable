@@ -1,0 +1,10 @@
+import { describe, expect, it } from 'vitest'
+import { createProfile, defaultFieldMetadata } from './profile'
+import { runHealthCheck } from './health'
+
+describe('プロフィール健診', () => {
+  it('重大ルールをレベル別に検出し自動修正しない', () => { const p = createProfile(); p.responsibilities.primary = ['公開']; p.responsibilities.outOfScope = ['公開']; const before = JSON.stringify(p); const report = runHealthCheck(p); expect(report.counts.error).toBeGreaterThan(0); expect(report.findings.some((item) => item.level === 'warning' && item.title.includes('重複'))).toBe(true); expect(JSON.stringify(p)).toBe(before) })
+  it('期限切れCurrent Contextを検出する', () => { const p = createProfile(); p.healthCheckSettings.temporalMetadata['/currentContext/currentPriorities'] = { permanence: 'temporary', validFrom: '', expiresAt: '2025-01-01T00:00:00.000Z', reviewAt: '' }; expect(runHealthCheck(p, [], new Date('2026-01-01')).findings.some((item) => item.title === '期限切れ情報')).toBe(true) })
+  it('絶対パスと公開・非公開重複を検出する', () => { const p = createProfile(); p.sources.push({ sourceId: crypto.randomUUID(), name: '資料', type: 'local_file', location: 'C:\\Users\\me\\a.md', purpose: '', priority: 3, reliability: 3, updateFrequency: '', lastCheckedAt: '', notes: '', isPublic: false, isCanonical: false }); p.world.publicInformation = ['同じ']; p.world.privateInformation = ['同じ']; const report = runHealthCheck(p); expect(report.findings.some((item) => item.title.includes('絶対パス'))).toBe(true); expect(report.findings.some((item) => item.level === 'error' && item.title.includes('重複'))).toBe(true) })
+  it('fieldMetadataの公開範囲を認識する', () => { const p = createProfile(); for (const path of ['/identity/name', '/meta/profileType', '/identity/organization', '/identity/position', '/responsibilities/primary', '/personality/summary', '/personality/speakingStyle', '/responsibilities/decisionCriteria', '/meta/updateReason', '/meta/profileVersion']) p.fieldMetadata[path] = defaultFieldMetadata('internal'); expect(runHealthCheck(p).findings.some((item) => item.title.includes('公開範囲未設定'))).toBe(false) })
+})

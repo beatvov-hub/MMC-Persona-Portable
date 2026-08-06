@@ -1,0 +1,56 @@
+{
+  "name": "mmc-persona-portable",
+  "version": "1.4.0",
+  "private": true,
+  "description": "AI人格プロフィールをJSON正本として管理するローカルアプリ",
+  "main": "out/main/index.js",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "test": "vitest run",
+    "lint": "eslint . --max-warnings 0",
+    "typecheck": "tsc --noEmit",
+    "generate:schemas": "vite-node scripts/generateSchemas.ts",
+    "dist:mac": "npm run build && electron-builder --mac",
+    "dist:win": "npm run build && electron-builder --win"
+  },
+  "dependencies": {
+    "@hookform/resolvers": "^5.2.1",
+    "fflate": "^0.8.2",
+    "react": "^19.1.1",
+    "react-dom": "^19.1.1",
+    "react-hook-form": "^7.62.0",
+    "zod": "^4.0.14"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.32.0",
+    "@testing-library/jest-dom": "^6.6.4",
+    "@testing-library/react": "^16.3.0",
+    "@types/node": "^24.2.0",
+    "@types/react": "^19.1.9",
+    "@types/react-dom": "^19.1.7",
+    "@vitejs/plugin-react": "^4.7.0",
+    "electron": "^43.3.0",
+    "electron-builder": "^26.0.12",
+    "electron-vite": "^4.0.0",
+    "eslint": "^9.32.0",
+    "globals": "^16.3.0",
+    "jsdom": "^26.1.0",
+    "typescript": "^5.9.2",
+    "typescript-eslint": "^8.39.0",
+    "vite": "^7.1.1",
+    "vite-node": "^3.2.4",
+    "vitest": "^3.2.4"
+  },
+  "build": {
+    "appId": "jp.mmc.persona-portable",
+    "productName": "MMC Persona Portable",
+    "directories": { "output": "release" },
+    "files": ["out/**/*", "schemas/**/*", "samples/**/*", "README.md", "package.json"],
+    "mac": { "target": ["dmg", "zip"], "category": "public.app-category.productivity" },
+    "win": { "target": ["nsis"], "artifactName": "${productName}-${version}-${arch}.${ext}" },
+    "nsis": { "oneClick": false, "allowToChangeInstallationDirectory": true }
+  }
+}

@@ -1,0 +1,179 @@
+# MMC Persona Portable v1.4
+
+MMC Persona Portableは、AI社員・AI人格・AIエージェントのプロフィールを、特定サービスから切り離して長期管理するローカルデスクトップアプリです。Electron、React、TypeScript、Viteで構築されています。
+
+プロフィールの正本は常に`profile.json`です。Markdown、サービス別出力、Persona Pack内の生成物、移行テスト回答、AIからの提案、健診結果は正本ではなく、編集しても自動反映されません。AI API、クラウド同期、Worklineのタスク管理機能は内蔵しません。
+
+## 対応環境と開発
+
+- macOS（Apple Silicon / Intelを想定）
+- Windows 10/11 x64を想定
+- Node.js 20以上、npm
+
+```bash
+npm install
+npm run dev
+
+npm run lint
+npm run typecheck
+npm run test
+npm run generate:schemas
+npm run build
+
+npm run dist:mac
+npm run dist:win
+```
+
+`dist:mac`はDMGとZIP、`dist:win`はNSISインストーラーを`release/`へ生成します。署名・公証・ストア公開は別途必要です。Windows版はWindows x64環境で最終起動確認してください。
+
+### Electron起動互換性と白画面対策
+
+Electronのsandboxを有効にしたpreloadはCommonJS形式で読み込ませます。`electron.vite.config.ts`ではpreloadのRollup出力を`cjs`へ固定し、`out/preload/index.js`を生成します。Main Process側も同じ`.js`を参照します。
+
+ES Module形式の`index.mjs`をsandbox preloadとして指定すると、Electronが`Cannot use import statement outside a module`でpreloadを読み込めず、`window.personaApi`が未定義になって画面が白くなる場合があります。配布前はプロセスが起動していることだけでなく、次の状態を確認してください。
+
+- preloadの読み込みエラーがない
+- `window.personaApi`が`object`として公開されている
+- `#root`にReactの画面が描画されている
+- 初期画面に「人格を、サービスの外に。」が表示される
+
+修正版のmacOS配布物は`release/MMC Persona Portable-1.4.0-arm64.dmg`と`release/MMC Persona Portable-1.4.0-arm64-mac.zip`です。以前の白画面になるアプリをインストール済みの場合は、アプリを完全終了し、修正版へ置き換えてください。
+
+## v1.1〜v1.4の主な機能
+
+### Schema移行、差分、復元
+
+- Schema 1.0系を読み取ると、適用予定と警告を表示します。
+- 読み取り専用で開くか、元JSONを`migrations/`へ保存してSchema 1.4.0へ変換できます。
+- 下書き、保存済み正本、任意の履歴版を構造化比較できます。
+- relationships、sources、changeLog、careerHistory、timeline、tests等は安定IDで追跡します。
+- 選択項目の部分復元は未保存状態へ反映します。全体復元は現在版を履歴へ退避し、新しいVersionとして保存します。
+
+### 持ち運びとサービス別出力
+
+- Persona Pack（`.mpp`）は標準ZIP形式です。`profile.json`、Markdown、テスト、情報源、履歴要約、公式Schema、サービス別アダプター、manifest、privacy reportを含みます。
+- manifestは各ファイルのSHA-256 checksumを保持します。読み込み時に構造、Schema、checksumを検証します。
+- ChatGPT、Claude、Gemini、Generic System Prompt、Local LLM向けに、minimal / standard / full / work / casualの内容プリセットを組み合わせられます。
+- 文字数、UTF-8 bytes、推定トークンを表示します。上限超過時も内容を自動削除せず、除外候補だけを提示します。
+- Web、外部AI、Persona Pack、JSONの出力前に公開範囲を確認できます。`never_export`は常に除外し、`confidential`を含める操作は強く確認します。
+
+### 引っ越しテスト、提案箱、健診
+
+- 移行テストをプロフィール内に保存し、質問票、JSON、Markdown、CSV等を生成できます。
+- 外部サービスの回答を別ファイルとして記録し、10観点の人間評価、必須語・禁止語チェック、回答比較を行えます。
+- AIが作成した`proposal.json`は、対象ID、Version、型、JSON Pointer、根拠を検証し、項目ごとに採用・保留・却下します。全採用にも確認が必要で、採用後も通常の保存までは正本を変更しません。
+- 健診は必須項目、公開範囲、根拠、レビュー状態、古い情報源、一時情報、重複、矛盾候補等を確認します。結果は診断情報であり、自動修正しません。
+
+### 作成、取り込み、保全
+
+- 9段階の新規作成ウィザードと、用途別プリセット・サンプルを用意しています。完了後は未保存の通常編集画面へ進みます。
+- JSONインポートはZod検証後に編集候補として開きます。同じ`profileId`がある場合は新規IDまたは既存更新候補を選びます。
+- Markdown / テキスト取り込み補助は、原文を変更せず外部AI用の変換プロンプトを作ります。AI出力はJSONインポートまたは提案箱で人間が審査します。
+- AES-256-GCM + scryptの暗号化バックアップを、プロフィール単位またはワークスペース全体で作成できます。パスフレーズは保存しません。
+- 暗号化バックアップは完全に復号・展開検証してから、新しい復元フォルダへ書き込みます。現在のワークスペースは上書きしません。
+- ワークスペース診断は設定、権限、Schema、JSON、履歴、Pack checksum、重複ID、一時ファイル、絶対パス等を検査します。修復対象は選択式で、変更前に`backups/plain/`へ退避し、破損物を`quarantine/`へ隔離します。
+
+## ワークスペース
+
+```text
+workspace/
+├─ profiles/
+│  └─ <profileId>/
+│     ├─ profile.json              # 唯一の正本
+│     ├─ history/                  # 保存前の版
+│     ├─ exports/                  # Markdown・サービス別生成物
+│     ├─ packs/                    # Persona Pack
+│     ├─ migration-tests/
+│     │  ├─ test-set.json          # テストセットのスナップショット
+│     │  └─ runs/                  # 移行テスト回答・評価
+│     └─ proposals/
+│        ├─ pending/               # 読み込んだ提案
+│        ├─ reviewed/              # 採用を含む審査記録
+│        └─ rejected/              # 全却下した審査記録
+├─ templates/
+│  ├─ markdown/
+│  ├─ prompts/
+│  └─ adapters/
+├─ backups/
+│  ├─ plain/                       # 手動・修復前バックアップ
+│  └─ encrypted/                   # AES-256-GCM暗号化バックアップ
+├─ migrations/                     # Schema変換前の元JSON
+├─ quarantine/                     # 診断で隔離した破損物
+└─ settings.json
+```
+
+アプリ固有領域には最後に選択したワークスペース位置だけを保存します。ワークスペース内の参照は相対パスを推奨します。JSONとMarkdownはUTF-8・LFで保存し、パスはNode.jsの`path` APIと持ち運び可能な区切りで扱います。
+
+## Schema 1.4.0
+
+本文を`value`オブジェクトで包まず、`fieldMetadata`がJSON Pointerごとの付随情報を管理します。
+
+- `sourceType`: manual、ai_proposal、imported_json、imported_markdown、conversation_log、local_file、external_file、migrated、unknown
+- `visibility`: public、internal、confidential、never_export
+- `reviewStatus`: unreviewed、reviewed、approved、rejected、needs_review
+- `migrationTests`: 移行後の再現性を人間が検査するテスト
+- `proposalHistory`: 提案の採否・承認者・対象項目
+- `healthCheckSettings`: 健診条件とtemporary情報の期限
+- `migrationHistory`: Schema変換履歴
+
+公式JSON Schemaは`schemas/`にあります。`npm run generate:schemas`でZod定義から再生成してください。
+
+- `schemas/profile.schema.json`
+- `schemas/proposal.schema.json`
+- `schemas/persona-pack-manifest.schema.json`
+- `schemas/migration-test.schema.json`
+
+入力済みの例は`samples/sample-profile.json`です。
+
+## 安全設計
+
+- `nodeIntegration: false`、`contextIsolation: true`、sandbox有効
+- RendererはNode.js APIを直接使用せず、preloadの限定APIとIPCだけを使用
+- sandbox preloadはCommonJSとしてビルドし、ES Moduleとの読み込み方式不一致を防止
+- RendererへContent Security Policyを設定し、script・接続・objectの読み込み元を制限
+- ファイル識別子とワークスペース内パスを検証し、ディレクトリ脱出を拒否
+- JSON・提案・manifestをZodで検証し、入力文字列をHTMLとして描画しない
+- 正本保存は同一ディレクトリの一時ファイルから置換し、外部更新競合を検出
+- AI提案は「提案 → 差分確認 → 人間の承認 → 通常保存」の順序を固定
+- 外部AI API、クラウド、自動公開、外部コマンドを使用しない
+
+ワークスペースには非公開情報が含まれます。端末暗号化、OSアカウント保護、安全な保管先を併用してください。パスフレーズを忘れた暗号化バックアップは復元できません。
+
+## 品質確認
+
+実装後に以下を実行し、すべて成功することを確認しています。
+
+```bash
+npm run lint
+npm run typecheck
+npm run test
+npm run build
+npm run dist:mac
+```
+
+自動テストは16ファイル・58件です。加えて、ビルド済みアプリとmacOS配布アプリを隔離したuser-dataで起動し、preload API、Reactルート、初期画面本文を実行時に確認しています。
+
+白画面が発生した場合は、まず古いアプリが起動したままになっていないか確認し、完全終了後に最新のDMGまたはZIPから置き換えてください。開発時は`npm run build`後の`out/preload/index.js`がCommonJS形式になっていることを確認します。
+
+## MacからWindowsへの移行
+
+1. ワークスペース全体をUSB等でWindowsへコピーします。
+2. Windows版アプリでそのフォルダを選択します。
+3. 設定からワークスペース診断を実行します。
+4. プロフィールのSchema、Version、履歴、情報源の絶対パス警告を確認します。
+5. 必要な生成物をWindows側で再出力し、引っ越しテストで再現性を人間が評価します。
+
+`profileId`と安定IDは変更しません。OS固有の絶対パスだけは、移行先に合わせて手動で更新してください。
+
+## 対象外
+
+AI API連携、自動会話ログ解析、クラウド同期、アカウント・権限管理、同時編集、RAG、自動公開、自動アップデート、Worklineタスク管理、モバイル/Web版は対象外です。AIの回答品質やサービス固有の文字数上限は保証せず、人間が最終確認します。
+
+## 主な構成
+
+- `src/shared/`: Zod Schema、型、移行、差分、プライバシー、アダプター、提案、健診
+- `src/main/`: ワークスペース、原子的保存、履歴、Pack、暗号化、診断、限定IPC
+- `src/preload/`: Rendererへ公開する最小API
+- `src/renderer/`: 日本語UI、ウィザード、編集、審査、診断
+- `scripts/generateSchemas.ts`: 公式Schemaとサンプル生成
+- `src/**/*.test.ts`: Schema、保存、移行、差分、出力、暗号化、診断、互換性テスト

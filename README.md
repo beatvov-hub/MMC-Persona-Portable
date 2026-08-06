@@ -1,4 +1,4 @@
-# MMC Persona Portable v1.4
+# MMC Persona Portable v1.4.1
 
 MMC Persona Portableは、AI社員・AI人格・AIエージェントのプロフィールを、特定サービスから切り離して長期管理するローカルデスクトップアプリです。Electron、React、TypeScript、Viteで構築されています。
 
@@ -37,7 +37,21 @@ ES Module形式の`index.mjs`をsandbox preloadとして指定すると、Electr
 - `#root`にReactの画面が描画されている
 - 初期画面に「人格を、サービスの外に。」が表示される
 
-修正版のmacOS配布物は`release/MMC Persona Portable-1.4.0-arm64.dmg`と`release/MMC Persona Portable-1.4.0-arm64-mac.zip`です。以前の白画面になるアプリをインストール済みの場合は、アプリを完全終了し、修正版へ置き換えてください。
+macOS配布物は`npm run dist:mac`でDMGとZIPを生成します。以前の白画面になるアプリをインストール済みの場合は、アプリを完全終了し、最新の配布物へ置き換えてください。
+
+## v1.4.1 Security & Integrity Fix
+
+v1.4.1は、誤操作や不正な入力があってもプロフィール正本とワークスペースを守るための安全性・整合性更新です。プロフィールSchemaは1.4.0のままなので、既存ワークスペースをそのまま読み込めます。
+
+- 未保存編集があるワークスペース切替では、続行確認が完了するまで選択処理を開始しません。キャンセル時は現在のワークスペースと設定を維持します。
+- AI Proposalは適用直前に対象プロフィール、対象Version、Schema、変更パス、操作、型を再検証します。別プロフィール宛てや全体エラーのある提案は適用できません。古いVersion向けは従来どおり警告して差分確認できます。
+- JSON Pointerは自身が持つプロパティだけを辿り、危険なセグメント、不正な配列index、不正エスケープを拒否します。Privacy除外、Proposal、部分復元で同じ安全処理を使います。
+- Persona Packと暗号化バックアップはZIPを展開する前に、圧縮サイズ、ファイル数、展開後サイズ、圧縮率、パス長、階層、重複、シンボリックリンク相当を検査します。Zip Slip、絶対パス、Windowsドライブパスを拒否します。
+- アーカイブ上限は、圧縮入力64 MiB、1,000エントリ、1ファイル展開後32 MiB、展開後合計128 MiB、圧縮率200倍、パス240 bytes、階層16です。上限超過時は正本や復元先を変更せず中止します。
+- Persona Packは`manifest.json`、`profile.json`、`README.md`、`privacy-report.md`、`sources.json`、`tests.json`、`core-profile.md`、`current-context.md`、`history-summary.json`、`schema/profile.schema.json`を必須とします。サービス別`adapters/`は任意生成物ですが、含める場合はmanifestとchecksumへの登録が必須です。
+- 実ファイル、`includedFiles`、checksumキーとSHA-256値が完全一致したPackだけを取り込めます。invalid Packは読み取り専用プレビューまでで、取り込みボタンとMain Process側の取り込み許可を無効にします。`manifest.json`だけは自己checksumを避ける明示的な例外です。
+- 全体復元は過去版の本文を戻しつつ、現在版のchangeLogを維持します。復元前Version、復元元Version・履歴ファイル、実行者、対象を新しい復元記録へ残し、復元前正本もhistoryへ退避します。
+- 外部移行用Packは標準で機密・出力禁止項目、非公開情報源、絶対ローカルパス、社内専用メモ、privateInformationを除外します。社内移行用Packは明示確認後に機密・非公開情報源を含められますが、`never_export`は常に除外します。Privacy Reportは実際に梱包したプロフィールと`sources.json`から件数を生成し、秘密本文は記載しません。
 
 ## v1.1〜v1.4の主な機能
 
@@ -151,7 +165,7 @@ npm run build
 npm run dist:mac
 ```
 
-自動テストは16ファイル・58件です。加えて、ビルド済みアプリとmacOS配布アプリを隔離したuser-dataで起動し、preload API、Reactルート、初期画面本文を実行時に確認しています。
+自動テストは19ファイル・95件です。加えて、配布前はビルド済みアプリを隔離したuser-dataで起動し、preload API、Reactルート、初期画面本文を実行時に確認してください。
 
 白画面が発生した場合は、まず古いアプリが起動したままになっていないか確認し、完全終了後に最新のDMGまたはZIPから置き換えてください。開発時は`npm run build`後の`out/preload/index.js`がCommonJS形式になっていることを確認します。
 

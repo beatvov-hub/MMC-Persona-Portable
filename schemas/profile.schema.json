@@ -601,6 +601,22 @@
           },
           "approvedBy": {
             "type": "string"
+          },
+          "operation": {
+            "type": "string",
+            "const": "restore"
+          },
+          "restoredFromVersion": {
+            "type": "string"
+          },
+          "previousCurrentVersion": {
+            "type": "string"
+          },
+          "restoreSourceFile": {
+            "type": "string"
+          },
+          "restoreTarget": {
+            "type": "string"
           }
         },
         "required": [

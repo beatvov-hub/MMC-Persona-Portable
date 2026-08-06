@@ -95,7 +95,9 @@ export async function saveProfile(request: SaveProfileRequest): Promise<Profile>
   if (!previous) profile.meta.createdAt = profile.meta.createdAt || now
   if (!previous || previous.meta.profileVersion !== profile.meta.profileVersion) {
     profile.changeLog.push({ changeLogId: randomUUID(), version: profile.meta.profileVersion, changedAt: now, reason: profile.meta.updateReason,
-      changedBy: 'user', summary: request.changeSummary || '', sections: request.changedSections || [], approvedBy: request.approvedBy, restoreSourceVersion: request.restoreSourceVersion })
+      changedBy: request.changedBy || 'user', summary: request.changeSummary || '', sections: request.changedSections || [], approvedBy: request.approvedBy,
+      restoreSourceVersion: request.restoreSourceVersion, operation: request.operation, restoredFromVersion: request.restoreSourceVersion,
+      previousCurrentVersion: request.previousCurrentVersion, restoreSourceFile: request.restoreSourceFile, restoreTarget: request.restoreTarget })
   }
   const output = pretty(profile)
   await atomicWrite(file, output); loadedFingerprints.set(profile.profileId, fingerprint(output))
@@ -148,6 +150,9 @@ export async function migrateStoredProfile(id: string): Promise<MigrationPreview
 export async function restoreProfile(request: RestoreProfileRequest): Promise<Profile> {
   const current = await readProfile(request.profileId); const source = await readHistory(request.profileId, request.historyFile)
   const restored = structuredClone(source); restored.profileId = current.profileId; restored.meta.createdAt = current.meta.createdAt
+  restored.changeLog = structuredClone(current.changeLog)
   restored.meta.profileVersion = request.newVersion; restored.meta.updateReason = request.reason; restored.meta.updatedAt = current.meta.updatedAt
-  return saveProfile({ profile: restored, expectedUpdatedAt: current.meta.updatedAt, changeSummary: `Version ${source.meta.profileVersion}から全体復元`, changedSections: ['全体復元'], approvedBy: request.restoredBy, restoreSourceVersion: source.meta.profileVersion })
+  return saveProfile({ profile: restored, expectedUpdatedAt: current.meta.updatedAt, changeSummary: `本文をVersion ${source.meta.profileVersion}から復元。監査履歴は維持。`,
+    changedSections: ['全体復元'], approvedBy: request.restoredBy, changedBy: request.restoredBy, restoreSourceVersion: source.meta.profileVersion,
+    restoreSourceFile: request.historyFile, previousCurrentVersion: current.meta.profileVersion, operation: 'restore', restoreTarget: 'プロフィール本文全体' })
 }

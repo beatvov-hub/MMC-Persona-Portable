@@ -23,7 +23,7 @@ const api: PersonaApi = {
   },
   packs: {
     save: (profile, includeConfidential, destination) => ipcRenderer.invoke('packs:save', profile, includeConfidential, destination),
-    inspect: () => ipcRenderer.invoke('packs:inspect')
+    inspect: () => ipcRenderer.invoke('packs:inspect'), importCandidate: (token) => ipcRenderer.invoke('packs:importCandidate', token)
   },
   migrationLab: {
     saveTestSet: (profileId, tests) => ipcRenderer.invoke('migrationLab:saveTestSet', profileId, tests),

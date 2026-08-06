@@ -62,5 +62,22 @@ describe('プロフィール保存', () => {
     const current = await saveProfile({ profile: saved, expectedUpdatedAt: saved.meta.updatedAt }); const history = await listHistory(current.profileId)
     const restored = await restoreProfile({ profileId: current.profileId, historyFile: history[0]!.fileName, newVersion: '1.2.0', reason: '以前の役割へ復元', restoredBy: 'director' })
     expect(restored.identity.position).toBe('編集者'); expect(restored.changeLog.at(-1)?.restoreSourceVersion).toBe('1.0.0'); expect((await listHistory(current.profileId)).length).toBe(2)
+    expect(restored.changeLog.slice(0, -1)).toEqual(current.changeLog)
+    expect(restored.changeLog.at(-1)).toMatchObject({ operation: 'restore', restoredFromVersion: '1.0.0', previousCurrentVersion: '1.1.0', restoreSourceFile: history[0]!.fileName, restoreTarget: 'プロフィール本文全体', changedBy: 'director' })
+  })
+
+  it('複数Version後に初版へ復元しても中間changeLogをすべて維持する', async () => {
+    let current = await saveProfile({ profile: createProfile('2026-08-06T00:00:00.000Z', '00000000-0000-4000-8000-000000000012') })
+    current.identity.position = 'v1.0の役割'
+    for (const version of ['1.1.0', '1.2.0', '1.3.0', '1.4.0']) {
+      current.meta.profileVersion = version; current.meta.updateReason = `${version}へ更新`; current.identity.position = `${version}の役割`
+      current = await saveProfile({ profile: current, expectedUpdatedAt: current.meta.updatedAt })
+    }
+    const history = await listHistory(current.profileId); const initial = history.find((entry) => entry.version === '1.0.0')!
+    const restored = await restoreProfile({ profileId: current.profileId, historyFile: initial.fileName, newVersion: '1.4.1', reason: '初版の人格へ全体復元', restoredBy: 'auditor' })
+    expect(restored.identity.position).toBe('')
+    expect(restored.changeLog.slice(0, -1).map((entry) => entry.version)).toEqual(['1.0.0', '1.1.0', '1.2.0', '1.3.0', '1.4.0'])
+    expect(restored.changeLog.at(-1)).toMatchObject({ version: '1.4.1', operation: 'restore', restoredFromVersion: '1.0.0', previousCurrentVersion: '1.4.0' })
+    expect((await listHistory(current.profileId)).some((entry) => entry.version === '1.4.0')).toBe(true)
   })
 })

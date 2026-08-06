@@ -6,6 +6,8 @@ import path from 'node:path'
 let workspace = ''
 vi.mock('./workspace', async () => { const safety = await import('./pathSafety'); return { requireWorkspace: async () => workspace, safeChild: safety.safeChild } })
 import { createEncryptedBackup, restoreEncryptedBackup } from './encryptedBackupService'
+import { encryptBackup } from './backupCrypto'
+import { strToU8, zipSync } from 'fflate'
 
 describe('暗号化バックアップサービス', () => {
   beforeEach(async () => { workspace = await mkdtemp(path.join(os.tmpdir(), 'mmc-encrypted-')); await mkdir(path.join(workspace, 'profiles', 'profile-1'), { recursive: true }); await writeFile(path.join(workspace, 'profiles', 'profile-1', 'profile.json'), '平文の秘密', 'utf8') })
@@ -18,5 +20,12 @@ describe('暗号化バックアップサービス', () => {
   it('誤ったパスフレーズでは復元先を作らない', async () => {
     const encrypted = await createEncryptedBackup('workspace', 'correct-passphrase'); const parent = path.join(workspace, 'empty-parent'); await mkdir(parent)
     await expect(restoreEncryptedBackup(encrypted, 'wrong-passphrase', parent)).rejects.toThrow('復号できません'); expect(await readdir(parent)).toEqual([])
+  })
+  it('暗号化されていても危険なZIPパスは復元前に拒否する', async () => {
+    const archive = zipSync({ '../escape.txt': strToU8('bad') })
+    const encrypted = await encryptBackup(archive, 'correct-passphrase', 'workspace')
+    const parent = path.join(workspace, 'safe-parent'); await mkdir(parent)
+    await expect(restoreEncryptedBackup(encrypted, 'correct-passphrase', parent)).rejects.toThrow('Zip Slip')
+    expect(await readdir(parent)).toEqual([])
   })
 })

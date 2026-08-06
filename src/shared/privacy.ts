@@ -1,4 +1,5 @@
 import type { Profile } from './profile'
+import { parseAndValidatePointer, removeOwnPointerValue } from './jsonPointer'
 
 export type ExportAudience = 'web' | 'external_ai' | 'persona_pack' | 'json'
 export interface PrivacySummary {
@@ -7,27 +8,13 @@ export interface PrivacySummary {
   nonPublicSources: string[]; hiddenSettingsCount: number; currentContextCount: number; humanReviewCount: number; warnings: string[]
 }
 
-function decode(segment: string) { return segment.replaceAll('~1', '/').replaceAll('~0', '~') }
-function findStable(array: unknown[], segment: string) { return array.findIndex((item) => item && typeof item === 'object' && ['relationshipId', 'sourceId', 'changeLogId', 'itemId', 'testId', 'proposalId'].some((key) => (item as any)[key] === segment)) }
-
-function removePointer(root: any, pointer: string) {
-  const parts = pointer.split('/').slice(1).map(decode); if (!parts.length) return
-  let current = root
-  for (const segment of parts.slice(0, -1)) {
-    if (Array.isArray(current)) { const index = /^\d+$/.test(segment) ? Number(segment) : findStable(current, segment); if (index < 0) return; current = current[index] }
-    else { if (!current || typeof current !== 'object' || !(segment in current)) return; current = current[segment] }
-  }
-  const leaf = parts.at(-1)!
-  if (Array.isArray(current)) { const index = /^\d+$/.test(leaf) ? Number(leaf) : findStable(current, leaf); if (index >= 0) current.splice(index, 1) }
-  else if (current && typeof current === 'object' && leaf in current) {
-    const value = current[leaf]
-    if (typeof value === 'string') current[leaf] = ''
-    else if (Array.isArray(value)) current[leaf] = []
-    else if (typeof value === 'boolean') current[leaf] = false
-    else if (typeof value === 'number') current[leaf] = 0
-    else delete current[leaf]
-  }
+export interface PersonaPackPrivacyStats {
+  purpose: 'external' | 'internal'; includedSourceCount: number; publicSourceCount: number; nonPublicSourceCount: number;
+  excludedSourceCount: number; localPathSourceCount: number; confidentialItemCount: number; neverExportExcludedCount: number;
+  privateInformationExcludedCount: number
 }
+
+export interface PersonaPackPrepared { profile: Profile; stats: PersonaPackPrivacyStats }
 
 function hasContent(value: unknown) { return Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== '' }
 
@@ -35,6 +22,7 @@ export function privacySummary(profile: Profile, audience: ExportAudience, inclu
   const counts = { public: 0, internal: 0, confidential: 0, never_export: 0 }
   const includedPaths: string[] = []; const excludedPaths: string[] = []; const confidentialPaths: string[] = []; const neverExportPaths: string[] = []
   for (const [path, metadata] of Object.entries(profile.fieldMetadata)) {
+    parseAndValidatePointer(path)
     counts[metadata.visibility]++
     const excluded = metadata.visibility === 'never_export' || audience === 'web' && metadata.visibility !== 'public' || metadata.visibility === 'confidential' && !includeConfidential
     if (excluded) excludedPaths.push(path); else includedPaths.push(path)
@@ -59,11 +47,39 @@ export function privacySummary(profile: Profile, audience: ExportAudience, inclu
 
 export function sanitizeForExport(profile: Profile, audience: ExportAudience, includeConfidential = false): Profile {
   const output = structuredClone(profile); const report = privacySummary(profile, audience, includeConfidential)
-  for (const path of report.excludedPaths) removePointer(output, path)
+  for (const path of report.excludedPaths) removeOwnPointerValue(output, path, { preserveShape: true })
   if (audience === 'web') {
     output.sources = output.sources.filter((source) => source.isPublic); output.world.privateInformation = []; output.world.hiddenSettings = []
     output.currentContext.handoverNotes = []; output.currentContext.operationNotes = []; output.currentContext.updateCandidates = []
   }
   output.fieldMetadata = Object.fromEntries(Object.entries(output.fieldMetadata).filter(([path]) => !report.excludedPaths.includes(path)))
   return output
+}
+
+function isAbsoluteLocalLocation(location: string) { return /^(?:[A-Za-z]:[\\/]|[/\\]{1,2})/u.test(location.trim()) }
+
+export function preparePersonaPackProfile(profile: Profile, includeConfidential: boolean): PersonaPackPrepared {
+  const purpose = includeConfidential ? 'internal' : 'external'
+  const output = sanitizeForExport(profile, 'persona_pack', includeConfidential)
+  if (purpose === 'external') {
+    output.sources = output.sources.filter((source) => source.isPublic && !isAbsoluteLocalLocation(source.location)).map((source) => ({ ...source, notes: '' }))
+    output.fieldMetadata = Object.fromEntries(Object.entries(output.fieldMetadata).filter(([pointer]) => !pointer.startsWith('/sources/')))
+    output.currentContext.handoverNotes = []
+    output.currentContext.operationNotes = []
+    output.world.privateInformation = []
+    output.world.hiddenSettings = []
+  }
+  const includedIds = new Set(output.sources.map((source) => source.sourceId))
+  const stats: PersonaPackPrivacyStats = {
+    purpose,
+    includedSourceCount: output.sources.length,
+    publicSourceCount: output.sources.filter((source) => source.isPublic).length,
+    nonPublicSourceCount: output.sources.filter((source) => !source.isPublic).length,
+    excludedSourceCount: profile.sources.filter((source) => !includedIds.has(source.sourceId)).length,
+    localPathSourceCount: output.sources.filter((source) => isAbsoluteLocalLocation(source.location)).length,
+    confidentialItemCount: Object.values(output.fieldMetadata).filter((metadata) => metadata.visibility === 'confidential').length,
+    neverExportExcludedCount: Object.values(profile.fieldMetadata).filter((metadata) => metadata.visibility === 'never_export').length,
+    privateInformationExcludedCount: Math.max(0, profile.world.privateInformation.length - output.world.privateInformation.length)
+  }
+  return { profile: output, stats }
 }

@@ -18,4 +18,9 @@ describe('構造化差分と部分復元', () => {
     const restored = restoreSelectedFields(current, old, ['/personality/speakingStyle'])
     expect(restored.personality.speakingStyle).toBe('丁寧'); expect(restored.identity.position).toBe('CTO')
   })
+  it('部分復元で危険なPointerと配列範囲外を拒否する', () => {
+    const current = createProfile(); const source = structuredClone(current)
+    expect(() => restoreSelectedFields(current, source, ['/constructor/prototype/toString'])).toThrow('危険なJSON Pointer')
+    expect(() => restoreSelectedFields(current, source, ['/sources/999999999999999999999'])).toThrow('大きすぎ')
+  })
 })

@@ -5,11 +5,12 @@ import { defaultPromptTemplates, type PromptTemplate } from './promptTemplates'
 import type { MigrationPreview } from '../shared/migration'
 import { restoreSelectedFields, structuredDiff, type DiffEntry } from '../shared/diff'
 import { generateAdapterOutput, type AdapterService, type ContentPreset, type OutputPurpose } from '../shared/adapters'
-import { privacySummary } from '../shared/privacy'
+import { preparePersonaPackProfile, privacySummary } from '../shared/privacy'
 import { generateTestOutput, stringCheck, type MigrationAnswer, type MigrationRun, type TestOutputKind } from '../shared/migrationLab'
 import { migrationTestCategorySchema, type MigrationTest } from '../shared/profile'
 import { applyProposalDecisions, type ProposalDecision, type ProposalReview } from '../shared/proposal'
 import { runHealthCheck, type HealthLevel } from '../shared/health'
+import { requestWorkspaceSwitch } from './workspaceSwitch'
 
 const tabs = ['基本情報', '仕事', '人格', '関係性', '世界観', '情報源', '運用', '更新履歴'] as const
 type Tab = typeof tabs[number]
@@ -74,9 +75,9 @@ export function App() {
   function canLeave() { return !dirty || window.confirm('保存されていない変更があります。保存せずに移動しますか？') }
 
   async function selectWorkspace(mode: 'choose' | 'create') {
-    const response = await window.personaApi.workspace[mode]()
+    const response = await requestWorkspaceSwitch(canLeave, () => window.personaApi.workspace[mode]())
+    if (!response) return
     if (!response.ok || !response.data) return notify('warning', response.error || '選択をキャンセルしました。')
-    if (!canLeave()) return
     setWorkspace(response.data); setProfile(null); setSelectedId(null); setDirty(false); setView('profiles'); await refreshList()
   }
 
@@ -386,12 +387,18 @@ function PrivacyPreview({ profile, audience, includeConfidential }: { profile: P
   return <div className="privacy-preview"><h3>エクスポート前プライバシープレビュー</h3><div className="privacy-counts"><span>公開 <strong>{report.publicCount}</strong></span><span>社内 <strong>{report.internalCount}</strong></span><span>機密 <strong>{report.confidentialCount}</strong></span><span>出力禁止 <strong>{report.neverExportCount}</strong></span></div><dl><div><dt>除外される出力禁止項目</dt><dd>{report.neverExportPaths.join('、') || 'なし'}</dd></div><div><dt>非公開情報源</dt><dd>{report.nonPublicSources.join('、') || 'なし'}</dd></div><div><dt>隠れた設定</dt><dd>{report.hiddenSettingsCount}件</dd></div><div><dt>Current Context</dt><dd>{report.currentContextCount}件</dd></div><div><dt>人間確認事項</dt><dd>{report.humanReviewCount}件</dd></div></dl>{report.warnings.map((warning) => <Notice key={warning} kind="warning">{warning}</Notice>)}</div>
 }
 
+function PackPrivacyPreview({ profile, includeConfidential }: { profile: Profile; includeConfidential: boolean }) {
+  const preview = preparePersonaPackProfile(profile, includeConfidential)
+  const stats = preview.stats
+  return <div className="privacy-preview"><h3>{stats.purpose === 'external' ? '外部移行用Pack' : '社内移行用Pack'} プライバシープレビュー</h3><div className="privacy-counts"><span>含有情報源 <strong>{stats.includedSourceCount}</strong></span><span>公開 <strong>{stats.publicSourceCount}</strong></span><span>非公開 <strong>{stats.nonPublicSourceCount}</strong></span><span>除外 <strong>{stats.excludedSourceCount}</strong></span></div><dl><div><dt>ローカル絶対パスを含む情報源</dt><dd>{stats.localPathSourceCount}件</dd></div><div><dt>含まれるconfidential項目</dt><dd>{stats.confidentialItemCount}件</dd></div><div><dt>never_export除外</dt><dd>{stats.neverExportExcludedCount}件</dd></div><div><dt>privateInformation除外</dt><dd>{stats.privateInformationExcludedCount}件</dd></div></dl><Notice kind={stats.purpose === 'external' ? 'info' : 'warning'}>{stats.purpose === 'external' ? '非公開情報源、絶対ローカルパス、社内専用メモ、機密情報を除外して生成します。' : '非公開情報源と機密情報を含められます。社内の安全な保管先だけで使用してください。出力禁止項目は含みません。'}</Notice></div>
+}
+
 function PackTool({ profile, applyDraft, notify }: { profile: Profile; applyDraft: (profile: Profile) => void; notify: (kind: 'error' | 'success' | 'warning' | 'info', text: string) => void }) {
   const [includeConfidential, setIncludeConfidential] = useState(false)
   const [inspection, setInspection] = useState<Awaited<ReturnType<typeof window.personaApi.packs.inspect>>['data'] | null>(null)
   const [lastPrivacyReport, setLastPrivacyReport] = useState('')
   async function save(destination: 'workspace' | 'dialog') {
-    if (includeConfidential && !window.confirm('このPersona Packには機密指定項目が含まれる可能性があります。出力先が安全であることを確認しましたか？')) return
+    if (includeConfidential && !window.confirm('社内移行用Persona Packには機密項目・非公開情報源・ローカル絶対パスが含まれる可能性があります。社内の安全な保管先へ出力することを確認しましたか？')) return
     const response = await window.personaApi.packs.save(profile, includeConfidential, destination)
     if (!response.ok || !response.data) return notify('error', response.error || 'Persona Packを書き出せませんでした。')
     setLastPrivacyReport(response.data.privacyReport); notify('success', `Persona Packを書き出しました: ${response.data.path}`)
@@ -401,20 +408,21 @@ function PackTool({ profile, applyDraft, notify }: { profile: Profile; applyDraf
     if (!response.ok || !response.data) return notify('error', response.error || 'Persona Packを読み込めませんでした。')
     setInspection(response.data)
   }
-  function importProfile(asNew: boolean) {
-    if (!inspection) return
-    if (!inspection.valid && !window.confirm(`checksumまたはmanifestに問題があります。\n${[...inspection.mismatches, ...inspection.warnings].join('\n')}\n\n壊れている可能性を理解したうえで、profile.jsonだけを編集候補として開きますか？`)) return
-    const candidate = structuredClone(inspection.profile)
+  async function importProfile(asNew: boolean) {
+    if (!inspection?.valid || !inspection.importToken) return notify('error', 'invalidなPersona Packは取り込めません。プロフィールは変更されていません。')
+    const imported = await window.personaApi.packs.importCandidate(inspection.importToken)
+    if (!imported.ok || !imported.data) return notify('error', imported.error || 'Persona Packを取り込めませんでした。')
+    const candidate = structuredClone(imported.data)
     if (asNew) { candidate.profileId = crypto.randomUUID(); candidate.meta.status = 'draft'; candidate.meta.updateReason = 'Persona Packから新規インポート'; candidate.changeLog = [] }
     applyDraft(candidate); setInspection(null)
   }
   return <section className="tool-page"><SectionTitle title="Persona Pack" description="人格の正本候補・生成物・テスト・アダプターを標準ZIP形式の.mppへまとめます。" />
     <Notice kind="info">Pack内で正本候補として扱うのは <code>profile.json</code> だけです。Markdownやアダプター出力を正本へ逆変換しません。</Notice>
-    <PrivacyPreview profile={profile} audience="persona_pack" includeConfidential={includeConfidential} />
-    <label className="strong-checkbox"><input type="checkbox" checked={includeConfidential} onChange={(event) => setIncludeConfidential(event.target.checked)} /> 機密項目をPackへ含める（出力時に再確認します）</label>
+    <PackPrivacyPreview profile={profile} includeConfidential={includeConfidential} />
+    <label className="strong-checkbox"><input type="checkbox" checked={includeConfidential} onChange={(event) => setIncludeConfidential(event.target.checked)} /> 社内移行用Packにする（機密・非公開情報源を含め、出力時に再確認します）</label>
     <div className="tool-actions"><button className="secondary" onClick={() => void inspect()}>Persona Packを読み込む</button><button className="secondary" onClick={() => void save('dialog')}>名前を付けて書き出す</button><button className="primary" onClick={() => void save('workspace')}>packsへ書き出す</button></div>
     {lastPrivacyReport && <details className="report-details"><summary>直近のprivacy-report.mdを確認</summary><pre>{lastPrivacyReport}</pre></details>}
-    {inspection && <div className="pack-inspection"><h3>Pack検証結果</h3><Notice kind={inspection.valid ? 'success' : 'error'}>{inspection.valid ? 'manifestと全ファイルのSHA-256 checksumは一致しました。' : `改ざんまたは破損の可能性があります: ${[...inspection.mismatches, ...inspection.warnings].join('、')}`}</Notice>{inspection.includesConfidential && <Notice kind="warning">このPackは機密情報を含む設定で作成されています。</Notice>}<dl><div><dt>プロフィール</dt><dd>{inspection.manifest.profileName}</dd></div><div><dt>Version</dt><dd>{inspection.manifest.profileVersion} / Schema {inspection.manifest.schemaVersion}</dd></div><div><dt>profileId重複</dt><dd>{inspection.duplicate ? 'あり' : 'なし'}</dd></div><div><dt>アダプター</dt><dd>{Object.keys(inspection.manifest.adapterVersions).join('、') || 'なし'}</dd></div></dl><details className="report-details"><summary>privacy-reportを表示</summary><pre>{inspection.privacyReport}</pre></details><details className="report-details"><summary>profile.jsonを読み取り専用で表示</summary><pre>{JSON.stringify(inspection.profile, null, 2)}</pre></details><div className="tool-actions">{inspection.duplicate && <button className="secondary" onClick={() => importProfile(false)}>既存更新候補として開く</button>}<button className="primary" onClick={() => importProfile(true)}>新規プロフィール候補として開く</button></div></div>}
+    {inspection && <div className="pack-inspection"><h3>Pack検証結果</h3><Notice kind={inspection.valid ? 'success' : 'error'}>{inspection.valid ? 'manifest、必須ファイル、ファイル集合、SHA-256 checksumは一致しました。' : `このPackは取り込めません: ${[...inspection.mismatches, ...inspection.warnings].join('、')}`}</Notice>{inspection.includesConfidential && <Notice kind="warning">このPackは社内移行用で、機密・非公開情報を含む可能性があります。</Notice>}<dl><div><dt>プロフィール</dt><dd>{inspection.manifest.profileName}</dd></div><div><dt>Version</dt><dd>{inspection.manifest.profileVersion} / Schema {inspection.manifest.schemaVersion}</dd></div><div><dt>profileId重複</dt><dd>{inspection.duplicate ? 'あり' : 'なし'}</dd></div><div><dt>アダプター</dt><dd>{Object.keys(inspection.manifest.adapterVersions).join('、') || 'なし'}</dd></div></dl><details className="report-details"><summary>privacy-reportを表示</summary><pre>{inspection.privacyReport}</pre></details><details className="report-details"><summary>profile.jsonを読み取り専用で表示</summary><pre>{JSON.stringify(inspection.profile, null, 2)}</pre></details><div className="tool-actions">{inspection.duplicate && <button className="secondary" disabled={!inspection.valid} onClick={() => void importProfile(false)}>既存更新候補として開く</button>}<button className="primary" disabled={!inspection.valid} onClick={() => void importProfile(true)}>新規プロフィール候補として開く</button></div></div>}
   </section>
 }
 
@@ -483,9 +491,10 @@ function MigrationLabTool({ profile, applyDraft, notify }: { profile: Profile; a
 
 function ProposalTool({ profile, applyDraft, notify }: { profile: Profile; applyDraft: (profile: Profile) => void; notify: (kind: 'error' | 'success' | 'warning' | 'info', text: string) => void }) {
   const [review, setReview] = useState<ProposalReview | null>(null); const [decisions, setDecisions] = useState<Record<number, ProposalDecision>>({}); const [edited, setEdited] = useState<Record<number, string>>({}); const [reviewer, setReviewer] = useState('')
+  const globalErrors = review?.issues.filter((issue) => issue.changeIndex === undefined && issue.level === 'error') || []
   async function choose() { const response = await window.personaApi.proposals.choose(profile); if (!response.ok || !response.data) return notify('error', response.error || 'proposal.jsonを読み込めませんでした。'); setReview(response.data); setDecisions({}); setEdited(Object.fromEntries(response.data.proposal.changes.map((change, index) => [index, JSON.stringify(change.proposedValue, null, 2)]))) }
   function decide(index: number, status: ProposalDecision['status']) { setDecisions({ ...decisions, [index]: { status } }) }
-  function acceptAll() { if (!review || !window.confirm('検証エラーのない全提案を採用候補にしますか？\n正本へは保存せず、未保存の編集状態へ反映します。')) return; setDecisions(Object.fromEntries(review.proposal.changes.map((_, index) => [index, { status: review.issues.some((issue) => issue.changeIndex === index && issue.level === 'error') ? 'held' : 'accepted' }]))) }
+  function acceptAll() { if (!review || globalErrors.length || !window.confirm('検証エラーのない全提案を採用候補にしますか？\n正本へは保存せず、未保存の編集状態へ反映します。')) return; setDecisions(Object.fromEntries(review.proposal.changes.map((_, index) => [index, { status: review.issues.some((issue) => issue.changeIndex === index && issue.level === 'error') ? 'held' : 'accepted' }]))) }
   async function apply() {
     const currentReview = review; if (!currentReview) return
     if (!reviewer.trim()) return notify('warning', '承認・審査者を入力してください。')
@@ -498,9 +507,9 @@ function ProposalTool({ profile, applyDraft, notify }: { profile: Profile; apply
     } catch (error) { notify('error', error instanceof Error ? error.message : '提案を反映できませんでした。') }
   }
   return <section className="tool-page"><SectionTitle title="AI提案箱" description="外部AIの提案を項目ごとに審査します。採用しても未保存状態へ反映するだけで、正本は自動更新しません。" /><div className="proposal-flow"><span>提案</span><b>→</b><span>差分確認</span><b>→</b><span>人間の承認</span><b>→</b><span>通常保存</span></div><button className="primary" onClick={() => void choose()}>proposal.jsonを読み込む</button>
-    {review && <div className="proposal-review">{review.staleVersion && <Notice kind="error">この提案はVersion {review.proposal.targetProfileVersion}向けですが、現在版は{profile.meta.profileVersion}です。現在値との差分を再計算して表示しています。検証可能な項目だけ確認するか、取り込みを中止してください。</Notice>}<div className="proposal-heading"><div><h3>{review.proposal.summary || '提案概要なし'}</h3><p>提案元: {review.proposal.proposedBy.service} / {review.proposal.proposedBy.model} / {review.proposal.proposedBy.name || '名称未設定'}</p></div><div><button className="secondary" onClick={() => setDecisions(Object.fromEntries(review.proposal.changes.map((_, index) => [index, { status: 'rejected' }]))) }>全件却下</button><button className="secondary" onClick={acceptAll}>全件採用候補</button></div></div>
-      {review.proposal.changes.map((change, index) => { const issues = review.issues.filter((issue) => issue.changeIndex === index); return <article className="proposal-item" key={`${change.path}-${index}`}><header><code>{change.path}</code><span>confidence: {change.confidence}</span></header>{issues.map((issue) => <Notice key={issue.message} kind={issue.level === 'error' ? 'error' : 'warning'}>{issue.message}</Notice>)}<div className="diff-values"><div><span>現在の値</span><pre>{JSON.stringify(review.currentValues[index]?.value, null, 2) || '（なし）'}</pre></div><div><span>AIの提案（編集可能）</span><textarea value={edited[index] || ''} onChange={(event) => setEdited({ ...edited, [index]: event.target.value })} /></div></div><p><strong>理由:</strong> {change.reason}</p><details className="report-details"><summary>提案根拠を確認</summary>{review.proposal.sourceReferences.map((source, sourceIndex) => <div key={sourceIndex}><strong>{source.type}: {source.label}</strong><small>{source.location}</small><blockquote>{source.quotedEvidence}</blockquote></div>)}</details><div className="decision-row"><button className={decisions[index]?.status === 'accepted' ? 'selected accept' : ''} disabled={issues.some((issue) => issue.level === 'error')} onClick={() => decide(index, 'accepted')}>採用 / 編集して採用</button><button className={decisions[index]?.status === 'rejected' ? 'selected reject' : ''} onClick={() => decide(index, 'rejected')}>却下</button><button className={decisions[index]?.status === 'held' ? 'selected' : ''} onClick={() => decide(index, 'held')}>保留</button></div></article> })}
-      <div className="review-apply"><TextField label="承認・審査者" value={reviewer} onChange={setReviewer} /><p>採用項目には提案元、根拠、承認者、承認日時をfieldMetadataへ記録します。</p><button className="primary" disabled={!Object.keys(decisions).length} onClick={() => void apply()}>判断済み項目を未保存状態へ反映</button></div>
+    {review && <div className="proposal-review">{review.staleVersion && <Notice kind="warning">この提案はVersion {review.proposal.targetProfileVersion}向けですが、現在版は{profile.meta.profileVersion}です。現在値との差分を再計算して表示しています。検証可能な項目だけ確認するか、取り込みを中止してください。</Notice>}{globalErrors.map((issue) => <Notice key={issue.message} kind="error">{issue.message}<br />対象プロフィールID: {review.proposal.targetProfileId}<br />現在のプロフィール: {profile.identity.displayName || profile.identity.name || profile.profileId}（{profile.profileId}）<br />この提案は適用できません。</Notice>)}<div className="proposal-heading"><div><h3>{review.proposal.summary || '提案概要なし'}</h3><p>提案元: {review.proposal.proposedBy.service} / {review.proposal.proposedBy.model} / {review.proposal.proposedBy.name || '名称未設定'}</p></div><div><button className="secondary" onClick={() => setDecisions(Object.fromEntries(review.proposal.changes.map((_, index) => [index, { status: 'rejected' }]))) }>全件却下</button><button className="secondary" disabled={globalErrors.length > 0} onClick={acceptAll}>全件採用候補</button></div></div>
+      {review.proposal.changes.map((change, index) => { const issues = review.issues.filter((issue) => issue.changeIndex === index); return <article className="proposal-item" key={`${change.path}-${index}`}><header><code>{change.path}</code><span>confidence: {change.confidence}</span></header>{issues.map((issue) => <Notice key={issue.message} kind={issue.level === 'error' ? 'error' : 'warning'}>{issue.message}</Notice>)}<div className="diff-values"><div><span>現在の値</span><pre>{JSON.stringify(review.currentValues[index]?.value, null, 2) || '（なし）'}</pre></div><div><span>AIの提案（編集可能）</span><textarea value={edited[index] || ''} onChange={(event) => setEdited({ ...edited, [index]: event.target.value })} /></div></div><p><strong>理由:</strong> {change.reason}</p><details className="report-details"><summary>提案根拠を確認</summary>{review.proposal.sourceReferences.map((source, sourceIndex) => <div key={sourceIndex}><strong>{source.type}: {source.label}</strong><small>{source.location}</small><blockquote>{source.quotedEvidence}</blockquote></div>)}</details><div className="decision-row"><button className={decisions[index]?.status === 'accepted' ? 'selected accept' : ''} disabled={globalErrors.length > 0 || issues.some((issue) => issue.level === 'error')} onClick={() => decide(index, 'accepted')}>採用 / 編集して採用</button><button className={decisions[index]?.status === 'rejected' ? 'selected reject' : ''} onClick={() => decide(index, 'rejected')}>却下</button><button className={decisions[index]?.status === 'held' ? 'selected' : ''} onClick={() => decide(index, 'held')}>保留</button></div></article> })}
+      <div className="review-apply"><TextField label="承認・審査者" value={reviewer} onChange={setReviewer} /><p>採用項目には提案元、根拠、承認者、承認日時をfieldMetadataへ記録します。</p><button className="primary" disabled={!Object.keys(decisions).length || globalErrors.length > 0} onClick={() => void apply()}>判断済み項目を未保存状態へ反映</button></div>
     </div>}
   </section>
 }
@@ -712,6 +721,6 @@ function Settings({ workspace, profileId, onSelect, notify }: { workspace: strin
     <section className="settings-card"><h2>出力設定</h2><Field label="サービス別出力の既定文字数目安"><input type="number" min="0" value={outputLimit} onChange={(event) => saveLimit(Number(event.target.value))} /><small>上限超過時も自動削除しません。各出力画面で調整できます。</small></Field></section>
     <section className="settings-card"><h2>暗号化バックアップ</h2><Notice kind="info">AES-256-GCM + scryptで暗号化します。パスフレーズは保存しません。忘れると復元できません。</Notice><div className="backup-form"><SelectField label="対象" value={scope} options={{ workspace: 'ワークスペース全体', profile: '現在のプロフィール' }} onChange={(value) => setScope(value as 'workspace' | 'profile')} /><TextField type="password" label="パスフレーズ" value={passphrase} onChange={setPassphrase} /><TextField type="password" label="確認入力" value={confirmation} onChange={setConfirmation} /></div><div className="tool-actions"><button className="secondary" disabled={busy} onClick={() => void backup('dialog')}>名前を付けて保存</button><button className="primary" disabled={busy} onClick={() => void backup('workspace')}>backups/encryptedへ保存</button></div><hr /><h3>別フォルダへ復元</h3><p>復元先を新規作成してから全ファイルを書き込みます。現在のワークスペースを直接上書きしません。</p><div className="restore-backup"><TextField type="password" label="復元用パスフレーズ" value={restorePassphrase} onChange={setRestorePassphrase} /><button className="secondary" disabled={busy} onClick={() => void restore()}>暗号化バックアップを選んで復元</button></div></section>
     <section className="settings-card"><h2>ワークスペース診断</h2><p>設定、権限、Schema、プロフィール・履歴・Pack、重複ID、一時ファイル、外部絶対パスを読み取り専用で検査します。</p><button className="secondary" disabled={busy} onClick={() => void diagnose()}>診断を実行</button>{report && <div className="diagnostic-report"><div className="diagnostic-counts"><strong>エラー {report.counts.error}</strong><strong>警告 {report.counts.warning}</strong><strong>確認 {report.counts.review}</strong></div>{report.issues.map((issue) => <article className={issue.severity} key={issue.issueId}><label><input type="checkbox" disabled={issue.proposedAction === 'none'} checked={selectedIssues.includes(issue.issueId)} onChange={(event) => setSelectedIssues(event.target.checked ? [...selectedIssues, issue.issueId] : selectedIssues.filter((id) => id !== issue.issueId))} /><strong>{issue.code}</strong></label><code>{issue.relativePath}</code><p>{issue.detail}</p><small>{issue.proposedAction === 'none' ? '自動修復なし（手動確認）' : issue.proposedAction === 'create' ? '不足物を作成' : 'バックアップ後に隔離'}</small></article>)}{report.issues.some((issue) => issue.proposedAction !== 'none') && <div className="tool-actions"><button className="primary" disabled={!selectedIssues.length || busy} onClick={() => void repair()}>選択項目をバックアップして修復</button></div>}</div>}</section>
-    <section className="settings-card"><h2>アプリ情報</h2><dl className="summary-dl"><div><dt>Version</dt><dd>1.4.0</dd></div><div><dt>Schema</dt><dd>1.4.0</dd></div><div><dt>正本</dt><dd><code>profiles/&lt;profileId&gt;/profile.json</code></dd></div><div><dt>通信</dt><dd>外部AI API・クラウドへの自動通信なし</dd></div></dl></section>
+    <section className="settings-card"><h2>アプリ情報</h2><dl className="summary-dl"><div><dt>Version</dt><dd>1.4.1</dd></div><div><dt>Schema</dt><dd>1.4.0</dd></div><div><dt>正本</dt><dd><code>profiles/&lt;profileId&gt;/profile.json</code></dd></div><div><dt>通信</dt><dd>外部AI API・クラウドへの自動通信なし</dd></div></dl></section>
   </div>
 }

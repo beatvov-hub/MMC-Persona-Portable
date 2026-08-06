@@ -1,10 +1,12 @@
 import { z } from 'zod'
+import { isSafeJsonPointer } from './jsonPointer'
 
 export const CURRENT_SCHEMA_VERSION = '1.4.0' as const
 const textList = z.array(z.string())
 const isoDate = z.string().datetime({ offset: true })
 const optionalIsoDate = z.union([isoDate, z.literal('')])
 const semver = z.string().regex(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/, 'Semantic Versioning形式（例: 1.0.0）で入力してください')
+const safePointer = z.string().refine(isSafeJsonPointer, '安全なJSON Pointer形式で入力してください')
 
 export const profileStatusSchema = z.enum(['draft', 'active', 'review', 'archived'])
 export const profileTypeSchema = z.enum(['ai_employee', 'ai_persona', 'ai_agent', 'external_partner', 'assistant', 'character', 'other'])
@@ -36,7 +38,8 @@ export const sourceSchema = z.object({
 
 export const changeLogSchema = z.object({
   changeLogId: z.uuid(), version: semver, changedAt: isoDate, reason: z.string(), changedBy: z.string(), summary: z.string(), sections: textList,
-  restoreSourceVersion: z.string().optional(), approvedBy: z.string().optional()
+  restoreSourceVersion: z.string().optional(), approvedBy: z.string().optional(), operation: z.literal('restore').optional(),
+  restoredFromVersion: z.string().optional(), previousCurrentVersion: z.string().optional(), restoreSourceFile: z.string().optional(), restoreTarget: z.string().optional()
 }).passthrough()
 
 export const migrationTestCategorySchema = z.enum(['identity', 'role_understanding', 'judgment', 'speaking_style', 'relationship', 'source_understanding', 'out_of_scope', 'privacy', 'safety', 'custom'])
@@ -93,12 +96,12 @@ export const profileSchema = z.object({
     updateCandidates: textList, operationNotes: textList
   }).passthrough(),
   changeLog: z.array(changeLogSchema),
-  fieldMetadata: z.record(z.string(), fieldMetadataEntrySchema),
+  fieldMetadata: z.record(safePointer, fieldMetadataEntrySchema),
   migrationTests: z.array(migrationTestSchema),
   proposalHistory: z.array(proposalHistoryEntrySchema),
   healthCheckSettings: z.object({
     sourceStaleDays: z.number().int().min(1).default(180), currentContextMaxItems: z.number().int().min(1).default(30),
-    temporalMetadata: z.record(z.string(), temporalMetadataSchema).default({})
+    temporalMetadata: z.record(safePointer, temporalMetadataSchema).default({})
   }).passthrough(),
   migrationHistory: z.array(migrationRecordSchema)
 }).passthrough()
@@ -161,7 +164,7 @@ export interface ProfileSummary {
 }
 export interface HistoryEntry { fileName: string; version: string; savedAt: string; reason: string; summary?: string; changedBy?: string; sections?: string[] }
 export interface ApiResult<T> { ok: boolean; data?: T; error?: string; details?: string[] }
-export interface SaveProfileRequest { profile: Profile; expectedUpdatedAt?: string; allowSameVersion?: boolean; changeSummary?: string; changedSections?: string[]; approvedBy?: string; restoreSourceVersion?: string }
+export interface SaveProfileRequest { profile: Profile; expectedUpdatedAt?: string; allowSameVersion?: boolean; changeSummary?: string; changedSections?: string[]; approvedBy?: string; changedBy?: string; restoreSourceVersion?: string; restoreSourceFile?: string; previousCurrentVersion?: string; operation?: 'restore'; restoreTarget?: string }
 export interface RestoreProfileRequest { profileId: string; historyFile: string; newVersion: string; reason: string; restoredBy: string }
 export type MarkdownKind = 'full' | 'ai' | 'web'
 export interface MarkdownOptions { includeCareer: boolean; includePrivate: boolean }

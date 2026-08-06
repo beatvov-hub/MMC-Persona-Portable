@@ -34,7 +34,8 @@ export interface PersonaApi {
   }
   packs: {
     save(profile: Profile, includeConfidential: boolean, destination: 'workspace' | 'dialog'): Promise<ApiResult<{ path: string; manifest: PackManifest; privacyReport: string }>>
-    inspect(): Promise<ApiResult<{ valid: boolean; mismatches: string[]; warnings: string[]; manifest: PackManifest; profile: Profile; privacyReport: string; includesConfidential: boolean; duplicate: boolean }>>
+    inspect(): Promise<ApiResult<{ valid: boolean; mismatches: string[]; warnings: string[]; manifest: PackManifest; profile: Profile; privacyReport: string; includesConfidential: boolean; duplicate: boolean; importToken?: string }>>
+    importCandidate(token: string): Promise<ApiResult<Profile>>
   }
   migrationLab: {
     saveTestSet(profileId: string, tests: MigrationTest[]): Promise<ApiResult<string>>

@@ -1,5 +1,6 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain } from 'electron'
 import path from 'node:path'
+import { randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { profileSchema, type ApiResult, type MarkdownKind, type MarkdownOptions, type Profile } from '../shared/profile'
 import { chooseWorkspace, loadWorkspace, requireWorkspace, safeChild } from './workspace'
@@ -7,15 +8,17 @@ import { createBackup, duplicateProfile, inspectProfile, listHistory, listProfil
 import { generateMarkdown } from './markdown'
 import { isDuplicateProfile, parseImportedProfile } from './importProfile'
 import { safeFileBaseName } from './pathSafety'
-import { createPersonaPack, inspectPersonaPack } from './personaPack'
+import { assertPersonaPackImportable, createPersonaPack, inspectPersonaPack } from './personaPack'
 import { sanitizeForExport } from '../shared/privacy'
 import { listMigrationRuns, readMigrationRun, saveMigrationRun, saveTestSet } from './migrationTestRepository'
 import { archiveProposal, importProposal } from './proposalRepository'
 import { createEncryptedBackup, restoreEncryptedBackup } from './encryptedBackupService'
 import { diagnoseWorkspace, repairWorkspace } from './diagnostics'
+import { MAX_ARCHIVE_BYTES, readArchiveFileSafely } from './safeArchive'
 
 let mainWindow: BrowserWindow | null = null
 let rendererDirty = false
+const packImportCandidates = new Map<string, Profile>()
 
 function result<T>(operation: () => Promise<T>): Promise<ApiResult<T>> {
   return operation().then((data) => ({ ok: true, data })).catch((error: unknown) => ({ ok: false, error: error instanceof Error ? error.message : '予期しないエラーが発生しました。' }))
@@ -101,7 +104,14 @@ function registerIpc() {
   }))
   ipcMain.handle('packs:inspect', () => result(async () => {
     const selected = await dialog.showOpenDialog({ title: 'Persona Packを選択', properties: ['openFile'], filters: [{ name: 'Persona Pack', extensions: ['mpp', 'zip'] }] }); if (selected.canceled || !selected.filePaths[0]) throw new Error('Persona Packの選択をキャンセルしました。')
-    const inspection = inspectPersonaPack(await readFile(selected.filePaths[0])); return { ...inspection, duplicate: isDuplicateProfile(inspection.profile, await listProfiles()) }
+    const inspection = inspectPersonaPack(await readArchiveFileSafely(selected.filePaths[0])); packImportCandidates.clear(); let importToken: string | undefined
+    if (inspection.valid) { importToken = randomUUID(); packImportCandidates.set(importToken, assertPersonaPackImportable(inspection)) }
+    return { ...inspection, duplicate: isDuplicateProfile(inspection.profile, await listProfiles()), importToken }
+  }))
+  ipcMain.handle('packs:importCandidate', (_event, token: string) => result(async () => {
+    const candidate = packImportCandidates.get(token)
+    if (!candidate) throw new Error('このPersona Packは未検証または整合性検証に失敗しているため取り込めません。プロフィールは変更されていません。Packを選び直してください。')
+    packImportCandidates.delete(token); return structuredClone(candidate)
   }))
   ipcMain.handle('migrationLab:saveTestSet', (_event, profileId, tests) => result(() => saveTestSet(profileId, tests)))
   ipcMain.handle('migrationLab:saveRun', (_event, profileId, run) => result(() => saveMigrationRun(profileId, run)))
@@ -118,7 +128,7 @@ function registerIpc() {
   ipcMain.handle('encryptedBackup:restore', (_event, passphrase: string) => result(async () => {
     const selected = await dialog.showOpenDialog({ title: '暗号化バックアップを選択', properties: ['openFile'], filters: [{ name: 'MMC encrypted backup', extensions: ['mppb'] }] }); if (selected.canceled || !selected.filePaths[0]) throw new Error('復元をキャンセルしました。')
     const parent = await dialog.showOpenDialog({ title: '新しい復元フォルダを作る場所を選択', properties: ['openDirectory', 'createDirectory'] }); if (parent.canceled || !parent.filePaths[0]) throw new Error('復元先の選択をキャンセルしました。')
-    const restored = await restoreEncryptedBackup(await readFile(selected.filePaths[0]), passphrase, parent.filePaths[0]); return { destination: restored.destination, fileCount: restored.fileCount, scope: restored.header.scope }
+    const restored = await restoreEncryptedBackup(await readArchiveFileSafely(selected.filePaths[0], MAX_ARCHIVE_BYTES + 64 * 1024), passphrase, parent.filePaths[0]); return { destination: restored.destination, fileCount: restored.fileCount, scope: restored.header.scope }
   }))
   ipcMain.handle('diagnostics:run', () => result(diagnoseWorkspace))
   ipcMain.handle('diagnostics:repair', (_event, issueIds: string[]) => result(() => repairWorkspace(issueIds)))

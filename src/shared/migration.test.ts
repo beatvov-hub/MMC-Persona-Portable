@@ -19,5 +19,15 @@ describe('Schema migration', () => {
     expect(migrated.profile.migrationHistory[0]?.backupFile).toBe('migrations/original.json')
   })
   it('現在Schemaへ二重適用しない', () => { const result = migrateProfile(createProfile()); expect(result.requiresMigration).toBe(false); expect(result.appliedMigrations).toHaveLength(0) })
+  it('現行Schemaの空profileIdと日時を取り込み時に補完する', () => {
+    const profile = createProfile('2026-08-06T00:00:00.000Z', ids[0]) as any
+    profile.profileId = ''; profile.meta.createdAt = ''; profile.meta.updatedAt = ''
+    const migrated = migrateProfile(profile, { makeId: () => ids[1]!, now: '2026-08-08T12:00:00.000Z' })
+    expect(migrated.requiresMigration).toBe(true)
+    expect(migrated.profile.profileId).toBe(ids[1])
+    expect(migrated.profile.meta.createdAt).toBe('2026-08-08T12:00:00.000Z')
+    expect(migrated.profile.meta.updatedAt).toBe('2026-08-08T12:00:00.000Z')
+    expect(migrated.warnings).toEqual(expect.arrayContaining(['profileIdに安定IDを追加しました。', 'createdAtに現在日時を追加しました。', 'updatedAtに現在日時を追加しました。']))
+  })
   it('不正な旧データを拒否する', () => { const broken = legacy(); delete broken.personality; expect(() => migrateProfile(broken)).toThrow('必須構造') })
 })

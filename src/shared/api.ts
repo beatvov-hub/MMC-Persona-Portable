@@ -1,9 +1,10 @@
-import type { ApiResult, HistoryEntry, MarkdownKind, MarkdownOptions, Profile, ProfileSummary, RestoreProfileRequest, SaveProfileRequest } from './profile'
+import type { ApiResult, HistoryEntry, MarkdownKind, MarkdownOptions, Profile, ProfileSource, ProfileSummary, RestoreProfileRequest, SaveProfileRequest } from './profile'
 import type { MigrationPreview } from './migration'
 import type { PackManifest } from './personaPackSchema'
 import type { MigrationRun } from './migrationLab'
 import type { MigrationTest } from './profile'
 import type { Proposal, ProposalDecision, ProposalReview } from './proposal'
+import type { KnowledgeSource, KnowledgeSummary, RestoreKnowledgeRequest, SaveKnowledgeRequest } from './knowledge'
 import type { DiagnosticIssue } from '../main/diagnostics'
 
 export interface PersonaApi {
@@ -56,6 +57,20 @@ export interface PersonaApi {
     repair(issueIds: string[]): Promise<ApiResult<{ backupDir: string; quarantine: string; results: string[] }>>
   }
   textImport: { choose(): Promise<ApiResult<{ name: string; content: string }>> }
+  knowledge: {
+    list(): Promise<ApiResult<KnowledgeSummary[]>>
+    read(sourceId: string): Promise<ApiResult<KnowledgeSource>>
+    save(request: SaveKnowledgeRequest): Promise<ApiResult<KnowledgeSource>>
+    remove(sourceId: string): Promise<ApiResult<void>>
+    history(sourceId: string): Promise<ApiResult<HistoryEntry[]>>
+    readHistory(sourceId: string, fileName: string): Promise<ApiResult<KnowledgeSource>>
+    restore(request: RestoreKnowledgeRequest): Promise<ApiResult<KnowledgeSource>>
+    importText(): Promise<ApiResult<KnowledgeSource>>
+    importJson(): Promise<ApiResult<KnowledgeSource>>
+    asProfileSource(sourceId: string): Promise<ApiResult<ProfileSource>>
+    previewMarkdown(sourceId: string): Promise<ApiResult<string>>
+    saveMarkdown(sourceId: string): Promise<ApiResult<string>>
+  }
   app: { setDirty(dirty: boolean): void }
 }
 

@@ -15,6 +15,7 @@ import { archiveProposal, importProposal } from './proposalRepository'
 import { createEncryptedBackup, restoreEncryptedBackup } from './encryptedBackupService'
 import { diagnoseWorkspace, repairWorkspace } from './diagnostics'
 import { MAX_ARCHIVE_BYTES, readArchiveFileSafely } from './safeArchive'
+import { importKnowledgeJson, importKnowledgeText, knowledgeSourceAsProfileSource, listKnowledgeHistory, listKnowledgeSources, previewKnowledgeMarkdown, readKnowledgeHistory, readKnowledgeSource, removeKnowledgeSource, restoreKnowledgeSource, saveKnowledgeMarkdown, saveKnowledgeSource } from './knowledgeRepository'
 
 let mainWindow: BrowserWindow | null = null
 let rendererDirty = false
@@ -133,6 +134,18 @@ function registerIpc() {
   ipcMain.handle('diagnostics:run', () => result(diagnoseWorkspace))
   ipcMain.handle('diagnostics:repair', (_event, issueIds: string[]) => result(() => repairWorkspace(issueIds)))
   ipcMain.handle('textImport:choose', () => result(async () => { const selected = await dialog.showOpenDialog({ title: 'Markdownまたはテキストを選択', properties: ['openFile'], filters: [{ name: 'Text', extensions: ['md', 'markdown', 'txt'] }] }); if (selected.canceled || !selected.filePaths[0]) throw new Error('読み込みをキャンセルしました。'); return { name: path.basename(selected.filePaths[0]), content: await readFile(selected.filePaths[0], 'utf8') } }))
+  ipcMain.handle('knowledge:list', () => result(listKnowledgeSources))
+  ipcMain.handle('knowledge:read', (_event, sourceId: string) => result(() => readKnowledgeSource(sourceId)))
+  ipcMain.handle('knowledge:save', (_event, request) => result(() => saveKnowledgeSource(request)))
+  ipcMain.handle('knowledge:remove', (_event, sourceId: string) => result(() => removeKnowledgeSource(sourceId)))
+  ipcMain.handle('knowledge:history', (_event, sourceId: string) => result(() => listKnowledgeHistory(sourceId)))
+  ipcMain.handle('knowledge:readHistory', (_event, sourceId: string, fileName: string) => result(() => readKnowledgeHistory(sourceId, fileName)))
+  ipcMain.handle('knowledge:restore', (_event, request) => result(() => restoreKnowledgeSource(request)))
+  ipcMain.handle('knowledge:importText', () => result(async () => { const selected = await dialog.showOpenDialog({ title: 'Knowledgeへ追加するテキストを選択', properties: ['openFile'], filters: [{ name: 'Text', extensions: ['md', 'markdown', 'txt'] }] }); if (selected.canceled || !selected.filePaths[0]) throw new Error('読み込みをキャンセルしました。'); return importKnowledgeText(path.basename(selected.filePaths[0]), await readFile(selected.filePaths[0], 'utf8')) }))
+  ipcMain.handle('knowledge:importJson', () => result(async () => { const selected = await dialog.showOpenDialog({ title: 'Knowledge JSONを選択', properties: ['openFile'], filters: [{ name: 'Knowledge JSON', extensions: ['json'] }] }); if (selected.canceled || !selected.filePaths[0]) throw new Error('読み込みをキャンセルしました。'); return importKnowledgeJson(await readFile(selected.filePaths[0], 'utf8')) }))
+  ipcMain.handle('knowledge:asProfileSource', (_event, sourceId: string) => result(() => knowledgeSourceAsProfileSource(sourceId)))
+  ipcMain.handle('knowledge:previewMarkdown', (_event, sourceId: string) => result(() => previewKnowledgeMarkdown(sourceId)))
+  ipcMain.handle('knowledge:saveMarkdown', (_event, sourceId: string) => result(() => saveKnowledgeMarkdown(sourceId)))
   ipcMain.handle('transfer:copy', (_event, text: string) => result(async () => { clipboard.writeText(text) }))
   ipcMain.on('app:setDirty', (_event, dirty: boolean) => { rendererDirty = dirty })
 }

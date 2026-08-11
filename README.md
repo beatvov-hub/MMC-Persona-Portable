@@ -1,4 +1,4 @@
-# MMC Persona Portable v1.4.1
+# MMC Persona Portable v1.5.0
 
 MMC Persona Portableは、AI社員・AI人格・AIエージェントのプロフィールを、特定サービスから切り離して長期管理するローカルデスクトップアプリです。Electron、React、TypeScript、Viteで構築されています。
 
@@ -38,6 +38,26 @@ ES Module形式の`index.mjs`をsandbox preloadとして指定すると、Electr
 - 初期画面に「人格を、サービスの外に。」が表示される
 
 macOS配布物は`npm run dist:mac`でDMGとZIPを生成します。以前の白画面になるアプリをインストール済みの場合は、アプリを完全終了し、最新の配布物へ置き換えてください。
+
+## v1.5.0 Knowledge Library
+
+v1.5.0では、Personaとは別に、会社情報・沿革・制度・ラウンジ情報・プロジェクト設定・ルールなどを管理するKnowledge Libraryを追加しました。
+
+Personaは「このAIは誰か」を表し、Knowledge Libraryは「このAIやプロジェクトが参照する知識・会社情報・世界設定・ルール」を表します。既存の`profile.json`へ長文の会社情報を直接埋め込まず、Knowledge Sourceとして独立管理します。
+
+- Knowledgeの正本は`knowledge/sources/<sourceId>.json`です。
+- 1つの情報源を1つのJSONとして保存します。
+- `sourceId`はUUIDです。空の場合は取り込み時に自動生成します。不正な非空IDは拒否します。
+- `createdAt` / `updatedAt`はISO 8601日時です。空の場合は取り込み時に補完します。
+- Knowledge SchemaはPersona Schemaとは独立して`1.0.0`として管理します。
+- txt / Markdownは、まず`document`型のKnowledge Sourceとして原文を保持します。AIによる本文推測・自動構造化は行いません。
+- Knowledge SourceはMarkdownへ書き出せますが、Markdownは派生物です。正本へ自動反映しません。
+- `document`型のセクションは画面上で上下に入れ替えられます。重要なセクションを後から上へ移動できます。
+- 編集中の内容は「セクション一覧プレビュー」で保存前にまとめて確認できます。一括テキスト表示も同じ画面で確認できます。
+- 開いているPersonaの情報源へ、`knowledge://<sourceId>`形式の内部参照を追加できます。
+- Knowledge Source削除時も、参照中のPersona JSONは自動で書き換えません。必要に応じて健診や手動確認でbroken referenceを扱います。
+
+初期MVPでは、`company_profile`、`timeline`、`periodic_context`、`document`のcontentTypeを扱います。画面では`document`型をフォーム編集でき、他の型はcontent JSONとして確認・編集できます。
 
 ## v1.4.1 Security & Integrity Fix
 
@@ -93,7 +113,7 @@ v1.4.1は、誤操作や不正な入力があってもプロフィール正本�
 workspace/
 ├─ profiles/
 │  └─ <profileId>/
-│     ├─ profile.json              # 唯一の正本
+│     ├─ profile.json              # Personaの正本
 │     ├─ history/                  # 保存前の版
 │     ├─ exports/                  # Markdown・サービス別生成物
 │     ├─ packs/                    # Persona Pack
@@ -104,6 +124,11 @@ workspace/
 │        ├─ pending/               # 読み込んだ提案
 │        ├─ reviewed/              # 採用を含む審査記録
 │        └─ rejected/              # 全却下した審査記録
+├─ knowledge/
+│  ├─ sources/
+│  │  └─ <sourceId>.json           # Knowledge Sourceの正本
+│  ├─ history/                     # 保存前のKnowledge JSON
+│  └─ exports/                     # Knowledge Markdown等の派生物
 ├─ templates/
 │  ├─ markdown/
 │  ├─ prompts/
@@ -118,7 +143,9 @@ workspace/
 
 アプリ固有領域には最後に選択したワークスペース位置だけを保存します。ワークスペース内の参照は相対パスを推奨します。JSONとMarkdownはUTF-8・LFで保存し、パスはNode.jsの`path` APIと持ち運び可能な区切りで扱います。
 
-## Schema 1.4.0
+## Schema
+
+### Persona Schema 1.4.0
 
 本文を`value`オブジェクトで包まず、`fieldMetadata`がJSON Pointerごとの付随情報を管理します。
 
@@ -136,8 +163,27 @@ workspace/
 - `schemas/proposal.schema.json`
 - `schemas/persona-pack-manifest.schema.json`
 - `schemas/migration-test.schema.json`
+- `schemas/knowledge.schema.json`
 
 入力済みの例は`samples/sample-profile.json`です。
+
+### Knowledge Schema 1.0.0
+
+Knowledge SourceはPersonaとは別の正本です。共通構造は以下を持ちます。
+
+- `schemaVersion`: `1.0.0`
+- `sourceId`: UUID
+- `meta`: title、slug、contentType、category、status、visibility、createdAt、updatedAt等
+- `usage`: Persona利用、ラウンジ利用、外部AI出力、Pack出力などの許可
+- `content`: contentTypeごとの本文
+- `changeLog`: 保存履歴
+
+初期対応contentTypeは以下です。
+
+- `company_profile`: 会社・プロジェクト概要
+- `timeline`: 沿革・履歴
+- `periodic_context`: 月次情報・現在情報
+- `document`: 文書・ルール・原文保持
 
 ## 安全設計
 
@@ -163,9 +209,10 @@ npm run typecheck
 npm run test
 npm run build
 npm run dist:mac
+npm run dist:win
 ```
 
-自動テストは19ファイル・95件です。加えて、配布前はビルド済みアプリを隔離したuser-dataで起動し、preload API、Reactルート、初期画面本文を実行時に確認してください。
+自動テストは21ファイル・105件です。加えて、配布前はビルド済みアプリを隔離したuser-dataで起動し、preload API、Reactルート、初期画面本文を実行時に確認してください。
 
 白画面が発生した場合は、まず古いアプリが起動したままになっていないか確認し、完全終了後に最新のDMGまたはZIPから置き換えてください。開発時は`npm run build`後の`out/preload/index.js`がCommonJS形式になっていることを確認します。
 
@@ -174,7 +221,7 @@ npm run dist:mac
 1. ワークスペース全体をUSB等でWindowsへコピーします。
 2. Windows版アプリでそのフォルダを選択します。
 3. 設定からワークスペース診断を実行します。
-4. プロフィールのSchema、Version、履歴、情報源の絶対パス警告を確認します。
+4. プロフィールとKnowledgeのSchema、Version、履歴、情報源の絶対パス警告を確認します。
 5. 必要な生成物をWindows側で再出力し、引っ越しテストで再現性を人間が評価します。
 
 `profileId`と安定IDは変更しません。OS固有の絶対パスだけは、移行先に合わせて手動で更新してください。
@@ -185,9 +232,9 @@ AI API連携、自動会話ログ解析、クラウド同期、アカウント�
 
 ## 主な構成
 
-- `src/shared/`: Zod Schema、型、移行、差分、プライバシー、アダプター、提案、健診
-- `src/main/`: ワークスペース、原子的保存、履歴、Pack、暗号化、診断、限定IPC
+- `src/shared/`: Zod Schema、型、移行、差分、Knowledge、プライバシー、アダプター、提案、健診
+- `src/main/`: ワークスペース、Persona/Knowledgeの原子的保存、履歴、Pack、暗号化、診断、限定IPC
 - `src/preload/`: Rendererへ公開する最小API
 - `src/renderer/`: 日本語UI、ウィザード、編集、審査、診断
 - `scripts/generateSchemas.ts`: 公式Schemaとサンプル生成
-- `src/**/*.test.ts`: Schema、保存、移行、差分、出力、暗号化、診断、互換性テスト
+- `src/**/*.test.ts`: Schema、保存、移行、差分、Knowledge、出力、暗号化、診断、互換性テスト

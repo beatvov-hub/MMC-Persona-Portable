@@ -25,6 +25,9 @@ async function initializeWorkspace(folder: string) {
   await access(resolved, constants.R_OK | constants.W_OK)
   await Promise.all([
     mkdir(path.join(resolved, 'profiles'), { recursive: true }),
+    mkdir(path.join(resolved, 'knowledge', 'sources'), { recursive: true }),
+    mkdir(path.join(resolved, 'knowledge', 'history'), { recursive: true }),
+    mkdir(path.join(resolved, 'knowledge', 'exports'), { recursive: true }),
     mkdir(path.join(resolved, 'templates', 'markdown'), { recursive: true }),
     mkdir(path.join(resolved, 'templates', 'prompts'), { recursive: true }),
     mkdir(path.join(resolved, 'backups', 'plain'), { recursive: true }),
@@ -35,7 +38,7 @@ async function initializeWorkspace(folder: string) {
   ])
   const settingsFile = path.join(resolved, 'settings.json')
   try { await access(settingsFile) } catch {
-    await writeFile(settingsFile, JSON.stringify({ workspaceVersion: '1.4.0' }, null, 2) + '\n', 'utf8')
+    await writeFile(settingsFile, JSON.stringify({ workspaceVersion: '1.5.0' }, null, 2) + '\n', 'utf8')
   }
   await mkdir(path.dirname(appSettingsPath()), { recursive: true })
   await writeFile(appSettingsPath(), JSON.stringify({ workspace: resolved }, null, 2) + '\n', 'utf8')

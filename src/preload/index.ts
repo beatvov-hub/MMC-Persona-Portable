@@ -43,6 +43,20 @@ const api: PersonaApi = {
     run: () => ipcRenderer.invoke('diagnostics:run'), repair: (issueIds) => ipcRenderer.invoke('diagnostics:repair', issueIds)
   },
   textImport: { choose: () => ipcRenderer.invoke('textImport:choose') },
+  knowledge: {
+    list: () => ipcRenderer.invoke('knowledge:list'),
+    read: (sourceId) => ipcRenderer.invoke('knowledge:read', sourceId),
+    save: (request) => ipcRenderer.invoke('knowledge:save', request),
+    remove: (sourceId) => ipcRenderer.invoke('knowledge:remove', sourceId),
+    history: (sourceId) => ipcRenderer.invoke('knowledge:history', sourceId),
+    readHistory: (sourceId, fileName) => ipcRenderer.invoke('knowledge:readHistory', sourceId, fileName),
+    restore: (request) => ipcRenderer.invoke('knowledge:restore', request),
+    importText: () => ipcRenderer.invoke('knowledge:importText'),
+    importJson: () => ipcRenderer.invoke('knowledge:importJson'),
+    asProfileSource: (sourceId) => ipcRenderer.invoke('knowledge:asProfileSource', sourceId),
+    previewMarkdown: (sourceId) => ipcRenderer.invoke('knowledge:previewMarkdown', sourceId),
+    saveMarkdown: (sourceId) => ipcRenderer.invoke('knowledge:saveMarkdown', sourceId)
+  },
   app: { setDirty: (dirty) => ipcRenderer.send('app:setDirty', dirty) }
 }
 

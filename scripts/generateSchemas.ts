@@ -4,12 +4,14 @@ import { z } from 'zod'
 import { createProfile, defaultFieldMetadata, migrationTestSchema, profileSchema } from '../src/shared/profile'
 import { proposalSchema } from '../src/shared/proposal'
 import { packManifestSchema } from '../src/shared/personaPackSchema'
+import { knowledgeSourceSchema } from '../src/shared/knowledge'
 
 const definitions = {
   'profile.schema.json': profileSchema,
   'proposal.schema.json': proposalSchema,
   'persona-pack-manifest.schema.json': packManifestSchema,
-  'migration-test.schema.json': migrationTestSchema
+  'migration-test.schema.json': migrationTestSchema,
+  'knowledge.schema.json': knowledgeSourceSchema
 }
 
 const output = path.resolve('schemas')

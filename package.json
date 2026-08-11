@@ -1,6 +1,6 @@
 {
   "name": "mmc-persona-portable",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "private": true,
   "description": "AI人格プロフィールをJSON正本として管理するローカルアプリ",
   "main": "out/main/index.js",

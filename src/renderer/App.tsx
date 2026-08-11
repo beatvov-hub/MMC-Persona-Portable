@@ -11,17 +11,86 @@ import { migrationTestCategorySchema, type MigrationTest } from '../shared/profi
 import { applyProposalDecisions, type ProposalDecision, type ProposalReview } from '../shared/proposal'
 import { runHealthCheck, type HealthLevel } from '../shared/health'
 import { requestWorkspaceSwitch } from './workspaceSwitch'
+import { createEmptyKnowledgeSource, knowledgeContentTypeSchema, knowledgeMarkdown, knowledgeStatusSchema, knowledgeVisibilitySchema, type KnowledgeContentType, type KnowledgeSource, type KnowledgeSummary } from '../shared/knowledge'
 
 const tabs = ['基本情報', '仕事', '人格', '関係性', '世界観', '情報源', '運用', '更新履歴'] as const
 type Tab = typeof tabs[number]
-type View = 'profiles' | 'templates' | 'settings' | 'textImport'
+type View = 'profiles' | 'templates' | 'settings' | 'textImport' | 'knowledge'
 type ProfileTool = 'profile' | 'diff' | 'pack' | 'adapters' | 'tests' | 'proposals' | 'health'
 const profileToolLabels: Record<ProfileTool, string> = { profile: 'プロフィール', diff: '差分・復元', pack: 'Persona Pack', adapters: '出力アダプター', tests: '引っ越しテスト', proposals: '提案箱', health: 'プロフィール健診' }
 
 const sourceTypes = { local_file: 'ローカルファイル', website: 'Webサイト', google_drive: 'Google Drive', github: 'GitHub', internal_document: '社内資料', conversation_log: '会話ログ', database: 'データベース', other: 'その他' }
 const kindLabels: Record<MarkdownKind, string> = { full: '完全版プロフィール', ai: 'AI読込用', web: 'Web掲載用' }
+const knowledgeTypeLabels: Record<KnowledgeContentType, string> = { company_profile: '会社・プロジェクト概要', timeline: '沿革・履歴', periodic_context: '期間情報', document: '文書・ルール' }
 
 function formatDate(value: string) { try { return new Intl.DateTimeFormat('ja-JP', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value)) } catch { return value } }
+
+type KnowledgePreviewBlock = { id: string; title: string; body: string; meta?: string }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function plainText(value: unknown): string {
+  if (typeof value === 'string') return value
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  return ''
+}
+
+function listText(value: unknown): string {
+  return Array.isArray(value) ? value.map((item) => plainText(item)).filter(Boolean).map((item) => `- ${item}`).join('\n') : ''
+}
+
+function blockBodyFromSection(section: Record<string, unknown>) {
+  const body = plainText(section.body)
+  if (body) return body
+  const items = listText(section.items)
+  if (items) return items
+  return JSON.stringify(section, null, 2)
+}
+
+function draftKnowledgeSource(source: KnowledgeSource, contentJson: string): { source: KnowledgeSource; jsonError: boolean } {
+  const next = structuredClone(source)
+  if (next.meta.contentType !== 'document') {
+    try { next.content = JSON.parse(contentJson) } catch { return { source: next, jsonError: true } }
+  }
+  return { source: next, jsonError: false }
+}
+
+function knowledgePreviewBlocks(source: KnowledgeSource, contentJson: string): KnowledgePreviewBlock[] {
+  const draft = draftKnowledgeSource(source, contentJson)
+  if (draft.jsonError) return [{ id: 'json-error', title: 'content JSONを確認してください', body: 'JSONを解析できないため、保存前プレビューを更新できません。' }]
+  const content = draft.source.content
+  if (isRecord(content) && Array.isArray(content.sections)) {
+    return content.sections.filter(isRecord).map((section, index) => ({
+      id: plainText(section.sectionId) || `section-${index}`,
+      title: plainText(section.title) || `セクション ${index + 1}`,
+      body: blockBodyFromSection(section),
+      meta: Array.isArray(section.tags) ? section.tags.map((tag) => plainText(tag)).filter(Boolean).join(', ') : ''
+    }))
+  }
+  if (isRecord(content) && Array.isArray(content.events)) {
+    return content.events.filter(isRecord).map((event, index) => ({
+      id: plainText(event.eventId) || `event-${index}`,
+      title: plainText(event.title) || `イベント ${index + 1}`,
+      body: [plainText(event.summary), listText(event.details)].filter(Boolean).join('\n\n'),
+      meta: [plainText(event.date), Array.isArray(event.tags) ? event.tags.map((tag) => plainText(tag)).filter(Boolean).join(', ') : ''].filter(Boolean).join(' / ')
+    }))
+  }
+  if (!isRecord(content)) return []
+  const basicInfo = isRecord(content.basicInfo) ? content.basicInfo : {}
+  const business = isRecord(content.business) ? content.business : {}
+  const philosophy = isRecord(content.philosophy) ? content.philosophy : {}
+  const culture = isRecord(content.culture) ? content.culture : {}
+  return [
+    { id: 'basicInfo', title: '基本情報', body: [plainText(basicInfo.name), plainText(basicInfo.summary)].filter(Boolean).join('\n') },
+    { id: 'business', title: '事業', body: [plainText(business.description), plainText(business.positioning)].filter(Boolean).join('\n\n') },
+    { id: 'philosophy', title: '理念', body: [listText(philosophy.managementPhilosophy), plainText(philosophy.corporatePhilosophy), plainText(philosophy.vision), listText(philosophy.mission), plainText(philosophy.motto), plainText(philosophy.slogan)].filter(Boolean).join('\n\n') },
+    { id: 'principles', title: '原則', body: listText(content.principles) },
+    { id: 'culture', title: '文化', body: [plainText(culture.companyCulture), listText(culture.commonRules), listText(culture.benefits), plainText(culture.hiringPolicy)].filter(Boolean).join('\n\n') },
+    { id: 'notes', title: 'メモ', body: listText(content.notes) }
+  ].filter((block) => block.body.trim())
+}
 
 export function App() {
   const [workspace, setWorkspace] = useState<string | null | undefined>(undefined)
@@ -203,6 +272,7 @@ export function App() {
       <button className="primary full" onClick={newProfile}>＋ 新規プロフィール</button>
       <button className="secondary full" onClick={() => void chooseImport()}>JSONをインポート</button>
       <button className="secondary full" onClick={() => { if (canLeave()) setView('textImport') }}>Markdown / テキスト取込</button>
+      <button className="secondary full" onClick={() => { if (canLeave()) setView('knowledge') }}>情報源ライブラリ</button>
       <div className="search"><input placeholder="名前・所属・番号で検索" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
       <select className="filter" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}><option value="all">すべての状態</option>{Object.entries(statusLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>
       <nav className="profile-list" aria-label="プロフィール一覧">
@@ -219,7 +289,7 @@ export function App() {
     <main>
       <button className="sidebar-toggle" onClick={() => setSidebarOpen((v) => !v)} aria-label="サイドバー切替">☰</button>
       {message && <div className="toast"><Notice kind={message.kind}>{message.text}</Notice></div>}
-      {view === 'templates' ? <PromptTemplates notify={notify} /> : view === 'settings' ? <Settings workspace={workspace} profileId={profile?.profileId} onSelect={selectWorkspace} notify={notify} /> : view === 'textImport' ? <TextImport onJsonImport={chooseImport} onProposal={() => { if (profile) { setView('profiles'); setProfileTool('proposals') } else notify('warning', 'proposal.jsonの審査には、先に対象プロフィールを開いてください。') }} notify={notify} /> : profile ?
+      {view === 'templates' ? <PromptTemplates notify={notify} /> : view === 'settings' ? <Settings workspace={workspace} profileId={profile?.profileId} onSelect={selectWorkspace} notify={notify} /> : view === 'textImport' ? <TextImport onJsonImport={chooseImport} onProposal={() => { if (profile) { setView('profiles'); setProfileTool('proposals') } else notify('warning', 'proposal.jsonの審査には、先に対象プロフィールを開いてください。') }} notify={notify} /> : view === 'knowledge' ? <KnowledgeLibrary profile={profile} onAttach={(source) => { if (!profile) return notify('warning', '先に参照先のプロフィールを開いてください。'); if (profile.sources.some((item) => item.location === source.location)) return notify('info', 'このKnowledge Sourceはすでにプロフィールへ追加されています。'); setProfile({ ...profile, sources: [...profile.sources, source] }); setDirty(true); notify('success', 'プロフィールの情報源へKnowledge参照を追加しました。保存するとprofile.jsonへ反映されます。') }} notify={notify} /> : profile ?
         <ProfileWorkspace profile={profile} profiles={summaries} missing={missing} dirty={dirty} tool={profileTool} setTool={setProfileTool} activeTab={activeTab} setTab={(tab) => { setActiveTab(tab); if (tab === '更新履歴') void loadHistory() }} change={change}
           history={history} historyJson={historyJson} showHistory={showHistory} onSave={() => setSaveDialog(true)} saving={saving} readOnly={readOnly} onDuplicate={duplicate} onRemove={remove} onBackup={backup}
           onJson={() => void exportJson()}
@@ -676,6 +746,121 @@ function PromptTemplates({ notify }: { notify: (kind: 'error' | 'success' | 'war
   return <div className="standalone-page"><header><p className="eyebrow">PROMPT LIBRARY</p><h1>テンプレプロンプト</h1><p>外部AIへ貼り付けて使うための補助ツールです。API送信は行いません。</p></header><div className="template-layout"><nav>{templates.map((t) => <button className={t.id === current.id ? 'active' : ''} key={t.id} onClick={() => setSelected(t.id)}><strong>{t.name}</strong><small>{t.description}</small></button>)}</nav><section><div className="template-heading"><div><h2>{current.name}</h2><p>{current.description}</p></div><button className="text-button" onClick={reset}>すべて初期状態へ戻す</button></div><textarea className="template-editor" value={current.body} onChange={(e) => update(e.target.value)} /><label className="schema-option"><input type="checkbox" checked={attachSchema} onChange={(e) => setAttachSchema(e.target.checked)} /> コピー時にJSONスキーマ例を添付</label><details className="schema-preview"><summary>JSONスキーマ例を確認</summary><pre>{schemaExample}</pre></details><div className="template-actions"><span>編集内容はこの端末内に保存されます。</span><button className="primary" onClick={() => void copy()}>本文をコピー</button></div></section></div></div>
 }
 
+function KnowledgeLibrary({ profile, onAttach, notify }: { profile: Profile | null; onAttach: (source: ProfileSource) => void; notify: (kind: 'error' | 'success' | 'warning' | 'info', text: string) => void }) {
+  const [summaries, setSummaries] = useState<KnowledgeSummary[]>([])
+  const [source, setSource] = useState<KnowledgeSource | null>(null)
+  const [query, setQuery] = useState('')
+  const [typeFilter, setTypeFilter] = useState('all')
+  const [contentJson, setContentJson] = useState('')
+  const [history, setHistory] = useState<HistoryEntry[]>([])
+  const [markdown, setMarkdown] = useState('')
+  const typeOptions = Object.fromEntries(knowledgeContentTypeSchema.options.map((value) => [value, knowledgeTypeLabels[value]]))
+  const statusOptions = Object.fromEntries(knowledgeStatusSchema.options.map((value) => [value, value === 'draft' ? '下書き' : value === 'active' ? '正本' : 'アーカイブ']))
+  const visibilityOptions = Object.fromEntries(knowledgeVisibilitySchema.options.map((value) => [value, visibilityLabels[value]]))
+  const filtered = summaries.filter((item) => {
+    const text = [item.title, item.category, item.slug, ...item.tags].join(' ').toLocaleLowerCase()
+    return text.includes(query.toLocaleLowerCase()) && (typeFilter === 'all' || item.contentType === typeFilter)
+  })
+  useEffect(() => { void refresh() }, [])
+
+  async function refresh(selectId?: string) {
+    const response = await window.personaApi.knowledge.list()
+    if (!response.ok) return notify('error', response.error || 'Knowledge一覧を読み込めませんでした。')
+    setSummaries(response.data || [])
+    if (selectId) await open(selectId)
+  }
+  async function open(sourceId: string) {
+    const response = await window.personaApi.knowledge.read(sourceId)
+    if (!response.ok || !response.data) return notify('error', response.error || 'Knowledge Sourceを開けませんでした。')
+    setSource(response.data); setContentJson(JSON.stringify(response.data.content, null, 2)); setMarkdown(''); await loadHistory(response.data.sourceId)
+  }
+  function update(path: (string | number)[], value: unknown) {
+    setSource((old) => {
+      if (!old) return old
+      const next: any = structuredClone(old); let target = next
+      path.slice(0, -1).forEach((key) => { target = target[key] }); target[path[path.length - 1]!] = value
+      if (path.join('.') === 'meta.title' && !next.meta.slug) next.meta.slug = value
+      return next
+    })
+  }
+  function newSource(contentType: KnowledgeContentType) {
+    const next = createEmptyKnowledgeSource(contentType)
+    setSource(next); setContentJson(JSON.stringify(next.content, null, 2)); setHistory([]); setMarkdown('')
+  }
+  async function save() {
+    if (!source) return
+    const next = structuredClone(source)
+    if (next.meta.contentType !== 'document') {
+      try { next.content = JSON.parse(contentJson) } catch { return notify('warning', 'content JSONを解析できません。') }
+    }
+    const response = await window.personaApi.knowledge.save({ source: next, expectedUpdatedAt: summaries.find((item) => item.sourceId === next.sourceId)?.updatedAt, changeSummary: '画面から保存', changedSections: ['knowledge'] })
+    if (!response.ok || !response.data) return notify('error', response.error || 'Knowledgeを保存できませんでした。')
+    setSource(response.data); setContentJson(JSON.stringify(response.data.content, null, 2)); notify('success', 'Knowledge Sourceを保存しました。'); await refresh(response.data.sourceId)
+  }
+  async function importText() {
+    const response = await window.personaApi.knowledge.importText()
+    if (!response.ok || !response.data) return notify('error', response.error || 'テキストをKnowledgeへ追加できませんでした。')
+    notify('success', 'テキストをKnowledge Sourceとして追加しました。'); await refresh(response.data.sourceId)
+  }
+  async function importJson() {
+    const response = await window.personaApi.knowledge.importJson()
+    if (!response.ok || !response.data) return notify('error', response.error || 'Knowledge JSONを読み込めませんでした。')
+    notify('success', 'Knowledge JSONを追加しました。'); await refresh(response.data.sourceId)
+  }
+  async function remove() {
+    if (!source || !window.confirm(`「${source.meta.title}」を削除しますか？\n参照中のPersona JSONは自動変更しません。`)) return
+    const response = await window.personaApi.knowledge.remove(source.sourceId)
+    if (!response.ok) return notify('error', response.error || '削除できませんでした。')
+    setSource(null); setHistory([]); notify('success', 'Knowledge Sourceを削除しました。'); await refresh()
+  }
+  async function loadHistory(sourceId = source?.sourceId) {
+    if (!sourceId) return
+    const response = await window.personaApi.knowledge.history(sourceId)
+    if (response.ok) setHistory(response.data || [])
+  }
+  async function attach() {
+    if (!source) return
+    const response = await window.personaApi.knowledge.asProfileSource(source.sourceId)
+    if (!response.ok || !response.data) return notify('error', response.error || 'プロフィール参照を作成できませんでした。')
+    onAttach(response.data)
+  }
+  async function previewMarkdown() {
+    if (!source) return
+    const response = await window.personaApi.knowledge.previewMarkdown(source.sourceId)
+    if (response.ok && response.data !== undefined) setMarkdown(response.data); else notify('error', response.error || 'Markdownを生成できませんでした。')
+  }
+  async function saveMarkdown() {
+    if (!source) return
+    const response = await window.personaApi.knowledge.saveMarkdown(source.sourceId)
+    notify(response.ok ? 'success' : 'error', response.ok ? `Markdownを書き出しました: ${response.data}` : response.error || 'Markdownを書き出せませんでした。')
+  }
+  const documentSections = source?.meta.contentType === 'document' && 'sections' in (source.content as any) ? (source.content as any).sections as Array<{ sectionId: string; title: string; body: string; tags: string[] }> : []
+  const previewBlocks = useMemo(() => source ? knowledgePreviewBlocks(source, contentJson) : [], [source, contentJson])
+  const liveMarkdown = useMemo(() => {
+    if (!source) return ''
+    const draft = draftKnowledgeSource(source, contentJson)
+    if (draft.jsonError) return ''
+    return knowledgeMarkdown(draft.source)
+  }, [source, contentJson])
+  function moveDocumentSection(index: number, direction: -1 | 1) {
+    const target = index + direction
+    if (target < 0 || target >= documentSections.length) return
+    const next = [...documentSections]
+    const current = next[index]!
+    next[index] = next[target]!
+    next[target] = current
+    update(['content', 'sections'], next)
+  }
+  return <div className="standalone-page knowledge-page"><header><p className="eyebrow">KNOWLEDGE LIBRARY</p><h1>情報源ライブラリ</h1><p>Personaとは別に、会社情報・沿革・制度・ルールを1情報源=1 JSONで管理します。</p></header>
+    <div className="knowledge-layout"><aside className="knowledge-list"><div className="knowledge-actions"><button className="primary" onClick={() => newSource('document')}>新規</button><button className="secondary" onClick={() => void importText()}>txt/Markdown追加</button><button className="secondary" onClick={() => void importJson()}>JSON追加</button></div><input placeholder="タイトル・カテゴリ・タグで検索" value={query} onChange={(event) => setQuery(event.target.value)} /><select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}><option value="all">すべて</option>{Object.entries(knowledgeTypeLabels).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select>{filtered.map((item) => <button key={item.sourceId} className={source?.sourceId === item.sourceId ? 'selected' : ''} onClick={() => void open(item.sourceId)}><strong>{item.title}</strong><span>{knowledgeTypeLabels[item.contentType]} / {visibilityLabels[item.visibility]}</span><small>参照 {item.referenceCount} Persona / 更新 {formatDate(item.updatedAt)}</small></button>)}{!filtered.length && <p className="empty-inline">Knowledge Sourceはまだありません。</p>}</aside>
+      <section className="knowledge-editor">{!source ? <div className="empty-section"><h2>情報源を選択してください</h2><p>添付された会社情報や沿革テキストは、txt/Markdown追加からdocumentとして保存できます。</p></div> : <><div className="knowledge-editor-head"><div><h2>{source.meta.title || '名称未設定'}</h2><p><code>knowledge://{source.sourceId}</code></p></div><div><button className="secondary" disabled={!profile} onClick={() => void attach()}>開いているPersonaへ追加</button><button className="primary" onClick={() => void save()}>保存</button></div></div>
+        <div className="form-grid"><TextField label="タイトル" value={source.meta.title} onChange={(value) => update(['meta', 'title'], value)} /><TextField label="slug" value={source.meta.slug} onChange={(value) => update(['meta', 'slug'], value)} /><SelectField label="種別" value={source.meta.contentType} options={typeOptions} onChange={(value) => { update(['meta', 'contentType'], value); const next = createEmptyKnowledgeSource(value as KnowledgeContentType); update(['content'], next.content); setContentJson(JSON.stringify(next.content, null, 2)) }} /><TextField label="カテゴリ" value={source.meta.category} onChange={(value) => update(['meta', 'category'], value)} /><SelectField label="状態" value={source.meta.status} options={statusOptions} onChange={(value) => update(['meta', 'status'], value)} /><SelectField label="公開範囲" value={source.meta.visibility} options={visibilityOptions} onChange={(value) => update(['meta', 'visibility'], value)} /><TextField label="説明" value={source.meta.description} onChange={(value) => update(['meta', 'description'], value)} wide /><Field label="タグ（カンマ区切り）" wide><input value={source.meta.tags.join(', ')} onChange={(event) => update(['meta', 'tags'], event.target.value.split(',').map((tag) => tag.trim()).filter(Boolean))} /></Field></div>
+        <div className="knowledge-permissions"><label><input type="checkbox" checked={source.usage.allowPersonaUse} onChange={(event) => update(['usage', 'allowPersonaUse'], event.target.checked)} /> Persona利用</label><label><input type="checkbox" checked={source.usage.allowExternalAI} onChange={(event) => update(['usage', 'allowExternalAI'], event.target.checked)} /> 外部AI出力</label><label><input type="checkbox" checked={source.usage.allowPackExport} onChange={(event) => update(['usage', 'allowPackExport'], event.target.checked)} /> Pack出力</label><label><input type="checkbox" checked={source.meta.isCanonical} onChange={(event) => update(['meta', 'isCanonical'], event.target.checked)} /> 正本</label></div>
+        {source.meta.contentType === 'document' ? <div className="cards-stack">{documentSections.map((section, index) => <article className="item-card" key={section.sectionId}><header><strong>セクション {index + 1}</strong><div><button disabled={index === 0} onClick={() => moveDocumentSection(index, -1)}>上へ</button><button disabled={index === documentSections.length - 1} onClick={() => moveDocumentSection(index, 1)}>下へ</button><button onClick={() => update(['content', 'sections'], documentSections.filter((_, i) => i !== index))}>削除</button></div></header><TextField label="見出し" value={section.title} onChange={(value) => update(['content', 'sections', index, 'title'], value)} /><Field label="本文" wide><textarea value={section.body} onChange={(event) => update(['content', 'sections', index, 'body'], event.target.value)} /></Field></article>)}<button className="secondary" onClick={() => update(['content', 'sections'], [...documentSections, { sectionId: crypto.randomUUID(), title: '', body: '', tags: [] }])}>セクション追加</button></div> : <Field label="content JSON" wide><textarea className="source-preview" value={contentJson} onChange={(event) => setContentJson(event.target.value)} /></Field>}
+        <div className="knowledge-preview-panel"><header><div><h3>セクション一覧プレビュー</h3><p>保存前の編集内容と並び順をまとめて確認できます。</p></div><small>{previewBlocks.length}件</small></header>{previewBlocks.length ? <div className="knowledge-preview-list">{previewBlocks.map((block, index) => <article key={block.id}><header><span>{index + 1}</span><strong>{block.title}</strong>{block.meta && <small>{block.meta}</small>}</header><pre>{block.body || '（本文なし）'}</pre></article>)}</div> : <p className="empty-inline">プレビューできるセクションはまだありません。</p>}{liveMarkdown && <details className="knowledge-flat-preview"><summary>一括テキストで見る</summary><textarea className="markdown-preview" readOnly value={liveMarkdown} /></details>}</div>
+        <div className="tool-actions"><button className="secondary" onClick={() => void previewMarkdown()}>Markdown確認</button><button className="secondary" onClick={() => void saveMarkdown()}>Markdown書き出し</button><button className="secondary danger-quiet" onClick={() => void remove()}>削除</button></div>{markdown && <textarea className="markdown-preview" readOnly value={markdown} />}<div className="history-list knowledge-history">{history.map((item) => <button key={item.fileName} onClick={() => notify('info', `${item.fileName} は履歴に保存されています。復元UIは次の更新で詳しく扱います。`)}><strong>{formatDate(item.savedAt)}</strong><small>{item.summary || item.reason}</small></button>)}</div></>}</section></div></div>
+}
+
 function TextImport({ onJsonImport, onProposal, notify }: { onJsonImport: () => void; onProposal: () => void; notify: (kind: 'error' | 'success' | 'warning' | 'info', text: string) => void }) {
   const [source, setSource] = useState<{ name: string; content: string } | null>(null)
   const schemaExample = useMemo(() => JSON.stringify(createProfile('2026-08-06T00:00:00.000Z', '00000000-0000-4000-8000-000000000000'), null, 2), [])
@@ -721,6 +906,6 @@ function Settings({ workspace, profileId, onSelect, notify }: { workspace: strin
     <section className="settings-card"><h2>出力設定</h2><Field label="サービス別出力の既定文字数目安"><input type="number" min="0" value={outputLimit} onChange={(event) => saveLimit(Number(event.target.value))} /><small>上限超過時も自動削除しません。各出力画面で調整できます。</small></Field></section>
     <section className="settings-card"><h2>暗号化バックアップ</h2><Notice kind="info">AES-256-GCM + scryptで暗号化します。パスフレーズは保存しません。忘れると復元できません。</Notice><div className="backup-form"><SelectField label="対象" value={scope} options={{ workspace: 'ワークスペース全体', profile: '現在のプロフィール' }} onChange={(value) => setScope(value as 'workspace' | 'profile')} /><TextField type="password" label="パスフレーズ" value={passphrase} onChange={setPassphrase} /><TextField type="password" label="確認入力" value={confirmation} onChange={setConfirmation} /></div><div className="tool-actions"><button className="secondary" disabled={busy} onClick={() => void backup('dialog')}>名前を付けて保存</button><button className="primary" disabled={busy} onClick={() => void backup('workspace')}>backups/encryptedへ保存</button></div><hr /><h3>別フォルダへ復元</h3><p>復元先を新規作成してから全ファイルを書き込みます。現在のワークスペースを直接上書きしません。</p><div className="restore-backup"><TextField type="password" label="復元用パスフレーズ" value={restorePassphrase} onChange={setRestorePassphrase} /><button className="secondary" disabled={busy} onClick={() => void restore()}>暗号化バックアップを選んで復元</button></div></section>
     <section className="settings-card"><h2>ワークスペース診断</h2><p>設定、権限、Schema、プロフィール・履歴・Pack、重複ID、一時ファイル、外部絶対パスを読み取り専用で検査します。</p><button className="secondary" disabled={busy} onClick={() => void diagnose()}>診断を実行</button>{report && <div className="diagnostic-report"><div className="diagnostic-counts"><strong>エラー {report.counts.error}</strong><strong>警告 {report.counts.warning}</strong><strong>確認 {report.counts.review}</strong></div>{report.issues.map((issue) => <article className={issue.severity} key={issue.issueId}><label><input type="checkbox" disabled={issue.proposedAction === 'none'} checked={selectedIssues.includes(issue.issueId)} onChange={(event) => setSelectedIssues(event.target.checked ? [...selectedIssues, issue.issueId] : selectedIssues.filter((id) => id !== issue.issueId))} /><strong>{issue.code}</strong></label><code>{issue.relativePath}</code><p>{issue.detail}</p><small>{issue.proposedAction === 'none' ? '自動修復なし（手動確認）' : issue.proposedAction === 'create' ? '不足物を作成' : 'バックアップ後に隔離'}</small></article>)}{report.issues.some((issue) => issue.proposedAction !== 'none') && <div className="tool-actions"><button className="primary" disabled={!selectedIssues.length || busy} onClick={() => void repair()}>選択項目をバックアップして修復</button></div>}</div>}</section>
-    <section className="settings-card"><h2>アプリ情報</h2><dl className="summary-dl"><div><dt>Version</dt><dd>1.4.1</dd></div><div><dt>Schema</dt><dd>1.4.0</dd></div><div><dt>正本</dt><dd><code>profiles/&lt;profileId&gt;/profile.json</code></dd></div><div><dt>通信</dt><dd>外部AI API・クラウドへの自動通信なし</dd></div></dl></section>
+    <section className="settings-card"><h2>アプリ情報</h2><dl className="summary-dl"><div><dt>Version</dt><dd>1.5.0</dd></div><div><dt>Schema</dt><dd>Persona 1.4.0 / Knowledge 1.0.0</dd></div><div><dt>正本</dt><dd><code>profiles/&lt;profileId&gt;/profile.json</code><br /><code>knowledge/sources/&lt;sourceId&gt;.json</code></dd></div><div><dt>通信</dt><dd>外部AI API・クラウドへの自動通信なし</dd></div></dl></section>
   </div>
 }

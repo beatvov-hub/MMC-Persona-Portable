@@ -207,6 +207,15 @@ export function App() {
     setImportCandidate(response.data)
   }
 
+  async function pasteImport(raw: string) {
+    if (!canLeave()) return false
+    if (!raw.trim()) { notify('warning', 'AI社員が返したJSONを貼り付けてください。'); return false }
+    const response = await window.personaApi.transfer.pasteImport(raw)
+    if (!response.ok || !response.data) { notify('error', response.error || '貼り付けたJSONを読み込めませんでした。'); return false }
+    setImportCandidate(response.data)
+    return true
+  }
+
   function acceptImport(mode: 'new' | 'update') {
     if (!importCandidate) return
     const imported = structuredClone(importCandidate.profile)
@@ -289,7 +298,7 @@ export function App() {
     <main>
       <button className="sidebar-toggle" onClick={() => setSidebarOpen((v) => !v)} aria-label="サイドバー切替">☰</button>
       {message && <div className="toast"><Notice kind={message.kind}>{message.text}</Notice></div>}
-      {view === 'templates' ? <PromptTemplates notify={notify} /> : view === 'settings' ? <Settings workspace={workspace} profileId={profile?.profileId} onSelect={selectWorkspace} notify={notify} /> : view === 'textImport' ? <TextImport onJsonImport={chooseImport} onProposal={() => { if (profile) { setView('profiles'); setProfileTool('proposals') } else notify('warning', 'proposal.jsonの審査には、先に対象プロフィールを開いてください。') }} notify={notify} /> : view === 'knowledge' ? <KnowledgeLibrary profile={profile} onAttach={(source) => { if (!profile) return notify('warning', '先に参照先のプロフィールを開いてください。'); if (profile.sources.some((item) => item.location === source.location)) return notify('info', 'このKnowledge Sourceはすでにプロフィールへ追加されています。'); setProfile({ ...profile, sources: [...profile.sources, source] }); setDirty(true); notify('success', 'プロフィールの情報源へKnowledge参照を追加しました。保存するとprofile.jsonへ反映されます。') }} notify={notify} /> : profile ?
+      {view === 'templates' ? <PromptTemplates notify={notify} /> : view === 'settings' ? <Settings workspace={workspace} profileId={profile?.profileId} onSelect={selectWorkspace} notify={notify} /> : view === 'textImport' ? <TextImport onJsonImport={chooseImport} onJsonPaste={pasteImport} onProposal={() => { if (profile) { setView('profiles'); setProfileTool('proposals') } else notify('warning', 'proposal.jsonの審査には、先に対象プロフィールを開いてください。') }} notify={notify} /> : view === 'knowledge' ? <KnowledgeLibrary profile={profile} onAttach={(source) => { if (!profile) return notify('warning', '先に参照先のプロフィールを開いてください。'); if (profile.sources.some((item) => item.location === source.location)) return notify('info', 'このKnowledge Sourceはすでにプロフィールへ追加されています。'); setProfile({ ...profile, sources: [...profile.sources, source] }); setDirty(true); notify('success', 'プロフィールの情報源へKnowledge参照を追加しました。保存するとprofile.jsonへ反映されます。') }} notify={notify} /> : profile ?
         <ProfileWorkspace profile={profile} profiles={summaries} missing={missing} dirty={dirty} tool={profileTool} setTool={setProfileTool} activeTab={activeTab} setTab={(tab) => { setActiveTab(tab); if (tab === '更新履歴') void loadHistory() }} change={change}
           history={history} historyJson={historyJson} showHistory={showHistory} onSave={() => setSaveDialog(true)} saving={saving} readOnly={readOnly} onDuplicate={duplicate} onRemove={remove} onBackup={backup}
           onJson={() => void exportJson()}
@@ -861,16 +870,38 @@ function KnowledgeLibrary({ profile, onAttach, notify }: { profile: Profile | nu
         <div className="tool-actions"><button className="secondary" onClick={() => void previewMarkdown()}>Markdown確認</button><button className="secondary" onClick={() => void saveMarkdown()}>Markdown書き出し</button><button className="secondary danger-quiet" onClick={() => void remove()}>削除</button></div>{markdown && <textarea className="markdown-preview" readOnly value={markdown} />}<div className="history-list knowledge-history">{history.map((item) => <button key={item.fileName} onClick={() => notify('info', `${item.fileName} は履歴に保存されています。復元UIは次の更新で詳しく扱います。`)}><strong>{formatDate(item.savedAt)}</strong><small>{item.summary || item.reason}</small></button>)}</div></>}</section></div></div>
 }
 
-function TextImport({ onJsonImport, onProposal, notify }: { onJsonImport: () => void; onProposal: () => void; notify: (kind: 'error' | 'success' | 'warning' | 'info', text: string) => void }) {
+function TextImport({ onJsonImport, onJsonPaste, onProposal, notify }: { onJsonImport: () => void; onJsonPaste: (raw: string) => Promise<boolean>; onProposal: () => void; notify: (kind: 'error' | 'success' | 'warning' | 'info', text: string) => void }) {
   const [source, setSource] = useState<{ name: string; content: string } | null>(null)
+  const [pastedJson, setPastedJson] = useState('')
   const schemaExample = useMemo(() => JSON.stringify(createProfile('2026-08-06T00:00:00.000Z', '00000000-0000-4000-8000-000000000000'), null, 2), [])
-  const prompt = source ? `あなたはMMC Persona Portable Schema 1.4.0への変換補助者です。以下の原文を要約・改変せず、明記された内容だけを構造化してください。推測した値は入れず、不明な文字列は空、配列は空にしてください。既存プロフィールの変更提案ならproposal.json、新規ならprofile.jsonだけをJSONコードブロックで返してください。fieldMetadataの該当項目はsourceTypeを imported_markdown、reviewStatusを needs_review にしてください。出力を正本へ直接適用してはいけません。\n\n## Schema 1.4.0の完全な構造例\n\n${schemaExample}\n\n## 原文ファイル: ${source.name}\n\n${source.content}` : ''
+  const prompt = source ? `あなたはMMC Persona Portable Schema 1.4.0への変換補助者です。以下の原文を要約・改変せず、明記された内容だけを構造化してください。既存プロフィールの変更提案ならproposal.json、新規ならprofile.jsonだけをJSONコードブロックで返してください。fieldMetadataの該当項目はsourceTypeを imported_markdown、reviewStatusを needs_review にしてください。出力を正本へ直接適用してはいけません。
+
+## 特に重視する項目
+
+responsibilities.decisionCriteria（判断基準）は必須の抽出対象です。空配列にしないでください。
+原文の「価値観」「大切にしていること」「判断するときの優先順位」「やらないこと」「迷ったときの考え方」「承認が必要な場面」「安全・公開範囲・人間確認の方針」から、AI社員が判断に使う基準を3〜8件の短い文で入れてください。
+直接「判断基準」と書かれていなくても、responsibilities.primary、behaviorPrinciples、personality.values、currentContext.prohibitedActions、humanReviewRequiredから読み取れる基準を整理してください。
+ただし事実を捏造しないでください。根拠が弱いものは「要確認: ...」としてdecisionCriteriaに入れ、同じ内容をcurrentContext.updateCandidatesにも入れてください。
+
+## 空欄の扱い
+
+不明な文字列は空、配列は空にしてください。ただしdecisionCriteriaだけは上のルールで必ず作成してください。
+profileId、createdAt、updatedAtなど管理用項目が不明な場合は空でも構いません。ツール側で補完します。
+
+## Schema 1.4.0の完全な構造例
+
+${schemaExample}
+
+## 原文ファイル: ${source.name}
+
+${source.content}` : ''
   async function choose() { const response = await window.personaApi.textImport.choose(); if (!response.ok || !response.data) return notify('error', response.error || 'テキストを読み込めませんでした。'); setSource(response.data) }
   async function copy() { const response = await window.personaApi.transfer.copy(prompt); notify(response.ok ? 'success' : 'error', response.ok ? '変換用プロンプトをコピーしました。外部AIの出力はJSONインポートまたは提案箱で人間が確認してください。' : response.error || 'コピーできませんでした。') }
+  async function pasteJson() { if (await onJsonPaste(pastedJson)) setPastedJson('') }
   return <div className="standalone-page text-import-page"><header><p className="eyebrow">TEXT IMPORT</p><h1>Markdown / テキスト取り込み補助</h1><p>原文を直接JSONへ変換せず、外部AIへ渡す変換プロンプトを作ります。自動送信・自動保存・自動適用は行いません。</p></header>
     <section className="settings-card"><h2>1. 原文を選択</h2><p><code>.md</code>、<code>.markdown</code>、<code>.txt</code>をUTF-8テキストとして読み取り、原文は変更しません。</p><button className="secondary" onClick={() => void choose()}>ファイルを選択</button>{source && <><strong className="source-name">{source.name}</strong><textarea className="source-preview" readOnly value={source.content} /></>}</section>
     {source && <section className="settings-card"><h2>2. 変換用プロンプト</h2><Notice kind="warning">原文に機密情報がある場合、外部AIへ貼り付ける前に送信可否を確認してください。</Notice><textarea className="prompt-preview" readOnly value={prompt} /><button className="primary" onClick={() => void copy()}>変換用プロンプトをコピー</button></section>}
-    <section className="settings-card"><h2>3. AI出力を人間が審査</h2><p>新規の完全なプロフィールJSONは通常のJSONインポートへ、既存プロフィールへの変更はproposal.jsonとして提案箱へ進めます。どちらも保存操作までは正本を変更しません。</p><button className="secondary" onClick={onJsonImport}>JSONインポートへ</button><button className="secondary" onClick={onProposal}>選択プロフィールの提案箱へ</button></section>
+    <section className="settings-card"><h2>3. AI出力を人間が審査</h2><p>AI社員が返した完全なプロフィールJSONを貼り付けると、ファイル選択なしでJSONインポート確認へ進めます。```jsonのコードブロック付きでも読み取れます。</p><textarea className="json-paste-input" placeholder="AI社員が返したprofile.jsonをここへ貼り付け" value={pastedJson} onChange={(event) => setPastedJson(event.target.value)} /><div className="tool-actions"><button className="primary" onClick={() => void pasteJson()}>貼り付けJSONを確認へ進む</button><button className="secondary" onClick={onJsonImport}>JSONファイルを選ぶ</button><button className="secondary" onClick={onProposal}>選択プロフィールの提案箱へ</button></div></section>
   </div>
 }
 

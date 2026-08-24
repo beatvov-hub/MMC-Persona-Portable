@@ -27,6 +27,7 @@ export interface PersonaApi {
   }
   transfer: {
     chooseImport(): Promise<ApiResult<{ profile: Profile; duplicate: boolean; warnings: string[] }>>
+    pasteImport(raw: string): Promise<ApiResult<{ profile: Profile; duplicate: boolean; warnings: string[] }>>
     exportJson(profile: Profile): Promise<ApiResult<string>>
     previewMarkdown(profile: Profile, kind: MarkdownKind, options: MarkdownOptions): Promise<ApiResult<string>>
     saveMarkdown(profileId: string, kind: MarkdownKind, markdown: string, destination: 'workspace' | 'dialog'): Promise<ApiResult<string>>

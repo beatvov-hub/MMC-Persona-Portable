@@ -16,6 +16,7 @@ const api: PersonaApi = {
   },
   transfer: {
     chooseImport: () => ipcRenderer.invoke('transfer:chooseImport'), exportJson: (profile) => ipcRenderer.invoke('transfer:exportJson', profile),
+    pasteImport: (raw) => ipcRenderer.invoke('transfer:pasteImport', raw),
     previewMarkdown: (profile, kind, options) => ipcRenderer.invoke('transfer:previewMarkdown', profile, kind, options),
     saveMarkdown: (profileId, kind, markdown, destination) => ipcRenderer.invoke('transfer:saveMarkdown', profileId, kind, markdown, destination),
     saveGenerated: (profileId, suggestedName, content, destination) => ipcRenderer.invoke('transfer:saveGenerated', profileId, suggestedName, content, destination),

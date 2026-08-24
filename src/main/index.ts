@@ -73,6 +73,11 @@ function registerIpc() {
     const duplicate = isDuplicateProfile(imported.profile, await listProfiles())
     return { profile: imported.profile, duplicate, warnings: imported.warnings }
   }))
+  ipcMain.handle('transfer:pasteImport', (_event, raw: string) => result(async () => {
+    const imported = parseImportedProfile(raw)
+    const duplicate = isDuplicateProfile(imported.profile, await listProfiles())
+    return { profile: imported.profile, duplicate, warnings: imported.warnings }
+  }))
   ipcMain.handle('transfer:exportJson', (_event, profile: Profile) => result(async () => {
     const parsed = profileSchema.parse(sanitizeForExport(profile, 'json', false))
     const selected = await dialog.showSaveDialog({ title: 'JSONを書き出す', defaultPath: `${safeFileBaseName(parsed.identity.displayName || parsed.identity.name || parsed.profileId)}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] })
